@@ -56,17 +56,17 @@ test('keeps leading metadata text from the imported file', () => {
   assert.match(result.content, /Nội dung mới/);
 });
 
-test('splits a large TXT into independent parts at chapter boundaries and preserves every character', () => {
+test('splits a large TXT into independent parts near 50k-60k at chapter boundaries and preserves every character', () => {
   const chapters = [];
-  for (let chapter = 1; chapter <= 7; chapter++) {
-    const words = Array.from({ length: 50_000 }, (_, index) => `c${chapter}w${index}`);
+  for (let chapter = 1; chapter <= 12; chapter++) {
+    const words = Array.from({ length: 25_000 }, (_, index) => `c${chapter}w${index}`);
     chapters.push(`Chương ${chapter}: Tiêu đề\n${words.join(' ')}`);
   }
   const source = chapters.join('\n\n');
   const parts = require('../src/import-utils').splitIntoStoryParts(source);
-  assert.equal(parts.length, 3);
+  assert.equal(parts.length, 6);
   assert.equal(parts.map(part => part.content).join(''), source);
-  assert.deepEqual(parts.map(part => part.words), [100_008, 100_008, 150_012]);
+  assert.deepEqual(parts.map(part => part.words), Array(6).fill(50_008));
   assert.ok(parts.every(part => part.content.startsWith('Chương ')));
 });
 
@@ -76,14 +76,14 @@ test('uses paragraph boundaries if a single chapter is too large to keep whole',
   );
   const source = paragraphs.join('\n\n');
   const parts = require('../src/import-utils').splitIntoStoryParts(source);
-  assert.equal(parts.length, 2);
+  assert.equal(parts.length, 4);
   assert.equal(parts.map(part => part.content).join(''), source);
-  assert.deepEqual(parts.map(part => part.words), [100_000, 100_000]);
+  assert.deepEqual(parts.map(part => part.words), [50_000, 50_000, 50_000, 50_000]);
 });
 
-test('does not split short TXT files and reports a useful part estimate', () => {
+test('does not split TXT files below the 60k threshold and reports a useful part estimate', () => {
   const utils = require('../src/import-utils');
-  const source = 'Chương 1\n' + Array.from({ length: 90_000 }, (_, index) => `word${index}`).join(' ');
+  const source = 'Chương 1\n' + Array.from({ length: 40_000 }, (_, index) => `word${index}`).join(' ');
   assert.equal(utils.estimatePartCount(utils.countWords(source)), 1);
   const parts = utils.splitIntoStoryParts(source);
   assert.equal(parts.length, 1);
@@ -91,10 +91,20 @@ test('does not split short TXT files and reports a useful part estimate', () => 
 });
 
 
-test('handles totals that cannot satisfy both size bounds without creating extremely small parts', () => {
+test('targets parts near 55k words and handles totals near the size limits', () => {
   const utils = require('../src/import-utils');
-  assert.equal(utils.estimatePartCount(155_000), 1);
-  assert.equal(utils.estimatePartCount(180_000), 2);
+  assert.equal(utils.DEFAULT_PART_MIN_WORDS, 50_000);
+  assert.equal(utils.DEFAULT_PART_MAX_WORDS, 60_000);
+  assert.equal(utils.DEFAULT_PART_TARGET_WORDS, 55_000);
+  assert.equal(utils.estimatePartCount(74_000), 1);
+  assert.equal(utils.estimatePartCount(80_000), 1);
+  assert.equal(utils.estimatePartCount(90_000), 2);
+  assert.equal(utils.estimatePartCount(110_000), 2);
+  const unevenTotal = Array.from({ length: 130 }, (_, index) => Array(1_000).fill(`p${index}`).join(' ')).join('\n\n');
+  const balancedParts = utils.splitIntoStoryParts(unevenTotal);
+  assert.deepEqual(balancedParts.map(part => part.words), [65_000, 65_000]);
+  assert.equal(utils.estimatePartCount(155_000), 3);
+  assert.equal(utils.estimatePartCount(180_000), 3);
 });
 
 
@@ -107,7 +117,7 @@ test('falls back to paragraph boundaries when whole-chapter grouping would leave
   }
   const source = chapters.join('\n\n');
   const parts = require('../src/import-utils').splitIntoStoryParts(source);
-  assert.equal(parts.length, 9);
+  assert.equal(parts.length, 20);
   assert.equal(parts.map(part => part.content).join(''), source);
-  assert.ok(parts.every(part => part.words >= 100_000 && part.words <= 150_000));
+  assert.ok(parts.every(part => part.words >= 50_000 && part.words <= 60_000));
 });

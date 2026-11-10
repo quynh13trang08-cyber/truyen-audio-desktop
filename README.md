@@ -1,12 +1,12 @@
-# Truyện Audio Desktop 1.4.6 (thử nghiệm chia TXT)
+# Truyện Audio Desktop 1.4.7 (thử nghiệm chia TXT)
 
 Ứng dụng Electron nghe truyện văn bản trên Windows. Thư viện lưu cục bộ trên máy; không yêu cầu máy chủ riêng, đồng bộ Wi-Fi hay dịch vụ Cloud để dùng các chức năng cơ bản.
 
-## Chức năng trong bản 1.4.6 thử nghiệm
+## Chức năng trong bản 1.4.7 thử nghiệm
 
-- Nhập truyện từ TXT/MD/TEXT, dán văn bản hoặc nhập từ URL website công khai. Khi tạo truyện mới từ một file TXT dài, ứng dụng tự chia thành nhiều truyện riêng, mục tiêu khoảng 125.000 từ và giới hạn thông thường 100.000–150.000 từ mỗi phần. Trong luồng chọn TXT hiện có, vẫn có thể chọn **Tạo truyện mới** hoặc **Bổ sung chương vào truyện có sẵn**.
+- Nhập truyện từ TXT/MD/TEXT, dán văn bản hoặc nhập từ URL website công khai. Khi tạo truyện mới từ một file TXT dài, ứng dụng tự chia thành nhiều truyện riêng, mục tiêu khoảng 55.000 từ và giới hạn thông thường 50.000–60.000 từ mỗi phần. Trong luồng chọn TXT hiện có, vẫn có thể chọn **Tạo truyện mới** hoặc **Bổ sung chương vào truyện có sẵn**.
 - Khi bổ sung chương: chọn truyện đích, xem trước số chương mới/trùng/thay thế; mặc định giữ chương cũ và bỏ qua chương trùng. Có thể chọn thay chương cũ nếu cùng tên nhưng nội dung khác. Các chương có tiêu đề đánh số được tự sắp xếp theo số chương; nếu file không có tiêu đề chương nhận diện được, app nối nguyên khối và cảnh báo rằng không thể kiểm tra trùng.
-- Khi tự chia TXT: ưu tiên cắt giữa các chương; nếu một chương quá lớn thì tìm ranh giới đoạn văn, cuối cùng mới cắt ở khoảng trắng. Mỗi phần trở thành một truyện độc lập trong thư viện, có tên “Tên truyện - Phần 01...” và tiến độ riêng. File TXT nguồn không bị ghi đè. Với tổng số từ nằm sát ngưỡng khiến không thể chia mọi phần đúng tuyệt đối 100.000–150.000 từ, ứng dụng chọn phương án có độ lệch nhỏ hơn; vì vậy một phần có thể hơi vượt ngưỡng hoặc các phần có thể hơi thấp hơn ngưỡng.
+- Khi tự chia TXT: ưu tiên cắt giữa các chương; nếu một chương quá lớn thì tìm ranh giới đoạn văn, cuối cùng mới cắt ở khoảng trắng. Mỗi phần trở thành một truyện độc lập trong thư viện, có tên “Tên truyện - Phần 01...” và tiến độ riêng. File TXT nguồn không bị ghi đè. Với tổng số từ nằm sát ngưỡng khiến không thể chia mọi phần đúng tuyệt đối 50.000–60.000 từ, ứng dụng chọn phương án có độ lệch nhỏ hơn; vì vậy một phần có thể hơi vượt ngưỡng hoặc các phần có thể hơi thấp hơn ngưỡng.
 - Chế độ **Bổ sung chương vào truyện có sẵn** không tự chia file; luồng này giữ nguyên hành vi trước đây.
 - Khi nhập URL, ứng dụng tìm hai cụm điều hướng lặp lại theo thứ tự **Chương trước → Mục lục → Chương sau**. Chỉ lấy phần DOM nằm sau cụm đầu tiên và trước cụm thứ hai; các nội dung nằm ngoài hai mốc không được lấy. Nếu không tìm đủ hai cụm hoặc phần ở giữa quá ngắn, ứng dụng báo lỗi, tuyệt đối không chuyển sang lấy toàn trang.
 - Đọc bằng giọng Windows có sẵn hoặc Google Cloud TTS (Google Standard / Chirp 3 HD).
@@ -37,7 +37,7 @@
 1. Giải nén thư mục `TruyenAudioDesktop` và đưa toàn bộ nội dung vào repository GitHub riêng (có thể để Private).
 2. Giữ thư mục ẩn `.github/workflows` và file `package.json` ở thư mục gốc.
 3. Mở tab **Actions** → workflow **Build Truyen Audio for Windows** → **Run workflow**, hoặc đẩy commit lên `main`/`master` để workflow tự chạy.
-4. Khi build thành công, tải artifact `Truyen-Audio-Windows-Installer`, giải nén và chạy `Truyen-Audio-Setup-1.4.6.exe`.
+4. Khi build thành công, tải artifact `Truyen-Audio-Windows-Installer`, giải nén và chạy `Truyen-Audio-Setup-1.4.7.exe`.
 5. Workflow cài các dependency trong `package.json`, kiểm tra cú pháp JavaScript rồi đóng gói NSIS.
 
 ## Chạy thử khi có Node.js
@@ -69,7 +69,7 @@ Bản 1.4.2 chỉ triển khai xuất dữ liệu; không có chức năng nhậ
 
 Kết nối Google TTS cần một Google Cloud project, bật Cloud Text-to-Speech API và OAuth Client ID loại Desktop. Google Cloud có thể yêu cầu billing; hãy kiểm tra hạn mức và giá hiện hành trước khi dùng dài ngày. Nội dung truyện được gửi tới Google khi chọn bộ đọc Google.
 
-## Trạng thái kiểm tra của gói nguồn 1.4.6 thử nghiệm
+## Trạng thái kiểm tra của gói nguồn 1.4.7 thử nghiệm
 
 - Đã chạy `node --check` cho `src/main.js`, `src/preload.js`, `src/renderer.js` và `src/player-utils.js`.
 - Đã chạy `npm test`: 22 bài kiểm thử đạt, gồm xuất TXT, nhập/bổ sung chương, chia một TXT lớn thành nhiều truyện, bảo toàn toàn bộ ký tự/thứ tự, chọn ranh giới chương/đoạn, tiện ích xác định chương, ước lượng tua, chuẩn hóa hàng đợi và tua trong đoạn Google TTS.

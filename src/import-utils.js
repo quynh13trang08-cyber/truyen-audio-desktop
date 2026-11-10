@@ -146,9 +146,9 @@
     };
   }
 
-  const DEFAULT_PART_MIN_WORDS = 100_000;
-  const DEFAULT_PART_MAX_WORDS = 150_000;
-  const DEFAULT_PART_TARGET_WORDS = 125_000;
+  const DEFAULT_PART_MIN_WORDS = 50_000;
+  const DEFAULT_PART_MAX_WORDS = 60_000;
+  const DEFAULT_PART_TARGET_WORDS = 55_000;
 
   function countWords(value) {
     return (String(value ?? '').match(/\S+/gu) || []).length;
@@ -161,12 +161,12 @@
     if (minParts <= maxParts) {
       return Math.max(minParts, Math.min(maxParts, Math.round(totalWords / targetWords)));
     }
-    // Near the limits (for example 151k–199k), no count can satisfy both
-    // bounds. Compare the deviation from one oversized part with the deviation
-    // from splitting into the minimum number of undersized parts.
+    // When no part count can keep every part inside both bounds, compare the
+    // total number of words outside the allowed range for the two nearest plans.
+    // This avoids splitting a 70k–80k TXT into two unnecessarily small parts.
     const previousCount = Math.max(1, minParts - 1);
-    const oversizedDeviation = Math.max(0, totalWords / previousCount - maxWords);
-    const undersizedDeviation = Math.max(0, minWords - totalWords / minParts);
+    const oversizedDeviation = Math.max(0, totalWords - maxWords * previousCount);
+    const undersizedDeviation = Math.max(0, minWords * minParts - totalWords);
     return undersizedDeviation < oversizedDeviation ? minParts : previousCount;
   }
 
@@ -303,8 +303,12 @@
       let lower = Math.max(minWords, remainingWords - maxWords * (partsLeft - 1));
       let upper = Math.min(maxWords, remainingWords - minWords * (partsLeft - 1));
       if (lower > upper) {
-        lower = 1;
-        upper = Math.min(maxWords, remainingWords - 1);
+        // No exact 50k–60k partition exists for this total. Keep the chosen
+        // number of parts balanced around their average instead of forcing an
+        // early part to 60k and leaving an unnecessarily large final part.
+        const tolerance = Math.max(1_000, Math.floor(target * 0.1));
+        lower = Math.max(1, Math.floor(target - tolerance));
+        upper = Math.min(remainingWords - 1, Math.ceil(target + tolerance));
       }
 
       const localize = list => list.filter(candidate => candidate.offset > startOffset);

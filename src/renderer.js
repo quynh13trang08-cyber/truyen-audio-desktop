@@ -1120,8 +1120,10 @@ function refreshFileImportOptions() {
       const words = ImportUtils.countWords(state.pendingFile.content);
       const partCount = ImportUtils.estimatePartCount(words);
       $('appendImportPreview').textContent = partCount > 1
-        ? `File “${state.pendingFile.name}” có khoảng ${words.toLocaleString('vi-VN')} từ.\nKhi lưu, ứng dụng sẽ tự chia thành ${partCount} truyện riêng, mục tiêu 100.000–150.000 từ mỗi truyện; ưu tiên ranh giới chương, sau đó đến đoạn văn.\nFile TXT gốc không bị thay đổi.`
-        : `File “${state.pendingFile.name}” có ${words.toLocaleString('vi-VN')} từ.\nNội dung sẽ được lưu thành một truyện vì chưa vượt ngưỡng 150.000 từ.\nFile TXT gốc không bị thay đổi.`;
+        ? `File “${state.pendingFile.name}” có khoảng ${words.toLocaleString('vi-VN')} từ.\nKhi lưu, ứng dụng sẽ tự chia thành ${partCount} truyện riêng, mục tiêu 55.000 từ và giới hạn thông thường 50.000–60.000 từ mỗi truyện; ưu tiên ranh giới chương, sau đó đến đoạn văn.\nFile TXT gốc không bị thay đổi.`
+        : words <= ImportUtils.DEFAULT_PART_MAX_WORDS
+          ? `File “${state.pendingFile.name}” có ${words.toLocaleString('vi-VN')} từ.\nNội dung sẽ được lưu thành một truyện vì chưa vượt ngưỡng 60.000 từ.\nFile TXT gốc không bị thay đổi.`
+          : `File “${state.pendingFile.name}” có ${words.toLocaleString('vi-VN')} từ.\nỨng dụng sẽ giữ thành một truyện vì tách thêm sẽ khiến các phần nhỏ hơn ngưỡng mục tiêu 50.000 từ.\nFile TXT gốc không bị thay đổi.`;
     } else {
       $('appendImportPreview').textContent = 'Chọn file TXT để xem trước nội dung.';
     }
