@@ -146,10 +146,197 @@
     };
   }
 
+  const DEFAULT_PART_MIN_WORDS = 100_000;
+  const DEFAULT_PART_MAX_WORDS = 150_000;
+  const DEFAULT_PART_TARGET_WORDS = 125_000;
+
+  function countWords(value) {
+    return (String(value ?? '').match(/\S+/gu) || []).length;
+  }
+
+  function choosePartCount(totalWords, minWords, maxWords, targetWords) {
+    if (totalWords <= maxWords) return 1;
+    const minParts = Math.ceil(totalWords / maxWords);
+    const maxParts = Math.floor(totalWords / minWords);
+    if (minParts <= maxParts) {
+      return Math.max(minParts, Math.min(maxParts, Math.round(totalWords / targetWords)));
+    }
+    // Near the limits (for example 151k–199k), no count can satisfy both
+    // bounds. Compare the deviation from one oversized part with the deviation
+    // from splitting into the minimum number of undersized parts.
+    const previousCount = Math.max(1, minParts - 1);
+    const oversizedDeviation = Math.max(0, totalWords / previousCount - maxWords);
+    const undersizedDeviation = Math.max(0, minWords - totalWords / minParts);
+    return undersizedDeviation < oversizedDeviation ? minParts : previousCount;
+  }
+
+  function estimatePartCount(totalWords, options = {}) {
+    const minWords = Math.max(1, Math.floor(Number(options.minWords) || DEFAULT_PART_MIN_WORDS));
+    const maxWords = Math.max(minWords, Math.floor(Number(options.maxWords) || DEFAULT_PART_MAX_WORDS));
+    const targetWords = Math.max(minWords, Math.min(maxWords, Math.floor(Number(options.targetWords) || DEFAULT_PART_TARGET_WORDS)));
+    return totalWords > 0 ? choosePartCount(totalWords, minWords, maxWords, targetWords) : 0;
+  }
+
+  function wordIndexAt(wordStarts, offset) {
+    let low = 0;
+    let high = wordStarts.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (wordStarts[middle] < offset) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  }
+
+  function nearestCandidate(candidates, target, minWords, maxWords, startWord) {
+    let best = null;
+    let bestDistance = Infinity;
+    for (const candidate of candidates) {
+      const partWords = candidate.wordIndex - startWord;
+      if (partWords < minWords || partWords > maxWords) continue;
+      const distance = Math.abs(partWords - target);
+      if (distance < bestDistance) {
+        best = candidate;
+        bestDistance = distance;
+      }
+    }
+    return best;
+  }
+
+  function nearestWordBoundary(wordStarts, startWord, startOffset, target, minWords, maxWords) {
+    const minIndex = Math.max(startWord + 1, startWord + Math.ceil(minWords));
+    const maxIndex = Math.min(wordStarts.length - 1, startWord + Math.floor(maxWords));
+    if (minIndex > maxIndex) return null;
+    const wordIndex = Math.max(minIndex, Math.min(maxIndex, Math.round(startWord + target)));
+    const offset = wordStarts[wordIndex];
+    return offset > startOffset ? { offset, wordIndex } : null;
+  }
+
+  function findChapterPartition(chapterCandidates, totalWords, partCount, minWords, maxWords, targetWords) {
+    if (!chapterCandidates.length || partCount < 2) return null;
+    const average = totalWords / partCount;
+    const relaxedMin = Math.min(minWords, Math.max(1, Math.floor(average * 0.9)));
+    const relaxedMax = Math.max(maxWords, Math.ceil(average * 1.1));
+    const tolerance = Math.max(1_000, Math.floor(maxWords * 0.02));
+    const cuts = [];
+    let startOffset = 0;
+    let startWord = 0;
+
+    for (let partIndex = 0; partIndex < partCount - 1; partIndex++) {
+      const partsLeft = partCount - partIndex;
+      const remainingWords = totalWords - startWord;
+      const target = remainingWords / partsLeft;
+      let lower = Math.max(relaxedMin, remainingWords - relaxedMax * (partsLeft - 1));
+      let upper = Math.min(relaxedMax, remainingWords - relaxedMin * (partsLeft - 1));
+      if (lower > upper) return null;
+      const candidates = chapterCandidates.filter(candidate => candidate.offset > startOffset);
+      const chosen = nearestCandidate(candidates, target, Math.max(1, lower - tolerance), upper + tolerance, startWord);
+      if (!chosen) return null;
+      cuts.push(chosen);
+      startOffset = chosen.offset;
+      startWord = chosen.wordIndex;
+    }
+
+    const lastWords = totalWords - startWord;
+    if (lastWords < relaxedMin - tolerance || lastWords > relaxedMax + tolerance) return null;
+    return cuts;
+  }
+
+  /**
+   * Split a single TXT into contiguous parts. Chapter boundaries are preferred;
+   * paragraph boundaries are the fallback, then whitespace boundaries. No text
+   * is normalized or discarded, so joining the returned content recreates input.
+   */
+  function splitIntoStoryParts(value, options = {}) {
+    const text = normalizeText(value);
+    const minWords = Math.max(1, Math.floor(Number(options.minWords) || DEFAULT_PART_MIN_WORDS));
+    const maxWords = Math.max(minWords, Math.floor(Number(options.maxWords) || DEFAULT_PART_MAX_WORDS));
+    const targetWords = Math.max(minWords, Math.min(maxWords, Math.floor(Number(options.targetWords) || DEFAULT_PART_TARGET_WORDS)));
+    const wordStarts = [];
+    for (const match of text.matchAll(/\S+/gu)) wordStarts.push(match.index);
+    const totalWords = wordStarts.length;
+    if (!totalWords) return [];
+    if (totalWords <= maxWords) {
+      return [{ index: 0, total: 1, start: 0, end: text.length, words: totalWords, content: text }];
+    }
+
+    const partCount = choosePartCount(totalWords, minWords, maxWords, targetWords);
+    if (partCount === 1) {
+      return [{ index: 0, total: 1, start: 0, end: text.length, words: totalWords, content: text }];
+    }
+    const chapterCandidates = [];
+    const headingPattern = /^[ \t]*(?:#{1,6}[ \t]*)?((?:chương|chapter|hồi|phần|quyển|tập)[ \t]+[^\n]{1,100})[ \t]*$/gimu;
+    for (const match of text.matchAll(headingPattern)) {
+      if (match.index > 0) chapterCandidates.push({ offset: match.index, wordIndex: wordIndexAt(wordStarts, match.index) });
+    }
+
+    const paragraphCandidates = [];
+    const paragraphPattern = /\n(?:[ \t]*\n)+/gu;
+    for (const match of text.matchAll(paragraphPattern)) {
+      const offset = match.index + match[0].length;
+      if (offset > 0 && offset < text.length) paragraphCandidates.push({ offset, wordIndex: wordIndexAt(wordStarts, offset) });
+    }
+
+    const chapterCuts = findChapterPartition(chapterCandidates, totalWords, partCount, minWords, maxWords, targetWords);
+    if (chapterCuts) {
+      const boundaries = [{ offset: 0, wordIndex: 0 }, ...chapterCuts, { offset: text.length, wordIndex: totalWords }];
+      return boundaries.slice(0, -1).map((boundary, index) => {
+        const next = boundaries[index + 1];
+        return {
+          index, total: partCount, start: boundary.offset, end: next.offset,
+          words: next.wordIndex - boundary.wordIndex,
+          content: text.slice(boundary.offset, next.offset)
+        };
+      });
+    }
+
+    // If all parts cannot be made from whole chapters, use paragraph boundaries
+    // first, then whitespace. This avoids leaving one oversized final part.
+    const parts = [];
+    let startOffset = 0;
+    let startWord = 0;
+
+    for (let partIndex = 0; partIndex < partCount - 1; partIndex++) {
+      const partsLeft = partCount - partIndex;
+      const remainingWords = totalWords - startWord;
+      const target = remainingWords / partsLeft;
+      let lower = Math.max(minWords, remainingWords - maxWords * (partsLeft - 1));
+      let upper = Math.min(maxWords, remainingWords - minWords * (partsLeft - 1));
+      if (lower > upper) {
+        lower = 1;
+        upper = Math.min(maxWords, remainingWords - 1);
+      }
+
+      const localize = list => list.filter(candidate => candidate.offset > startOffset);
+      let chosen = nearestCandidate(localize(paragraphCandidates), target, lower, upper, startWord);
+
+      // Final fallback uses the word-start index directly instead of allocating
+      // one object for every word in a large TXT file.
+      if (!chosen) chosen = nearestWordBoundary(wordStarts, startWord, startOffset, target, lower, upper);
+      if (!chosen || chosen.offset <= startOffset) break;
+
+      const partWords = chosen.wordIndex - startWord;
+      parts.push({ index: parts.length, total: partCount, start: startOffset, end: chosen.offset, words: partWords, content: text.slice(startOffset, chosen.offset) });
+      startOffset = chosen.offset;
+      startWord = chosen.wordIndex;
+    }
+
+    if (startOffset < text.length) {
+      parts.push({ index: parts.length, total: parts.length + 1, start: startOffset, end: text.length, words: totalWords - startWord, content: text.slice(startOffset) });
+    }
+
+    // Fill final metadata after all boundaries are known.
+    return parts.map((part, index) => ({ ...part, index, total: parts.length }));
+  }
+
   function countChapters(value) {
     const parsed = parseChapterSections(value);
     return parsed.hasHeadings ? parsed.blocks.length : (parsed.text ? 1 : 0);
   }
 
-  return { normalizeText, normalizeTitle, parseChapterSections, appendChapters, countChapters };
+  return {
+    normalizeText, normalizeTitle, parseChapterSections, appendChapters, countChapters,
+    countWords, estimatePartCount, splitIntoStoryParts,
+    DEFAULT_PART_MIN_WORDS, DEFAULT_PART_MAX_WORDS, DEFAULT_PART_TARGET_WORDS
+  };
 });

@@ -55,3 +55,59 @@ test('keeps leading metadata text from the imported file', () => {
   assert.match(result.content, /Chương 11: Mười một\nTên truyện: Ví dụ\nTác giả: A/);
   assert.match(result.content, /Nội dung mới/);
 });
+
+test('splits a large TXT into independent parts at chapter boundaries and preserves every character', () => {
+  const chapters = [];
+  for (let chapter = 1; chapter <= 7; chapter++) {
+    const words = Array.from({ length: 50_000 }, (_, index) => `c${chapter}w${index}`);
+    chapters.push(`Chương ${chapter}: Tiêu đề\n${words.join(' ')}`);
+  }
+  const source = chapters.join('\n\n');
+  const parts = require('../src/import-utils').splitIntoStoryParts(source);
+  assert.equal(parts.length, 3);
+  assert.equal(parts.map(part => part.content).join(''), source);
+  assert.deepEqual(parts.map(part => part.words), [100_008, 100_008, 150_012]);
+  assert.ok(parts.every(part => part.content.startsWith('Chương ')));
+});
+
+test('uses paragraph boundaries if a single chapter is too large to keep whole', () => {
+  const paragraphs = Array.from({ length: 20 }, (_, paragraph) =>
+    Array.from({ length: 10_000 }, (_, index) => `p${paragraph}w${index}`).join(' ')
+  );
+  const source = paragraphs.join('\n\n');
+  const parts = require('../src/import-utils').splitIntoStoryParts(source);
+  assert.equal(parts.length, 2);
+  assert.equal(parts.map(part => part.content).join(''), source);
+  assert.deepEqual(parts.map(part => part.words), [100_000, 100_000]);
+});
+
+test('does not split short TXT files and reports a useful part estimate', () => {
+  const utils = require('../src/import-utils');
+  const source = 'Chương 1\n' + Array.from({ length: 90_000 }, (_, index) => `word${index}`).join(' ');
+  assert.equal(utils.estimatePartCount(utils.countWords(source)), 1);
+  const parts = utils.splitIntoStoryParts(source);
+  assert.equal(parts.length, 1);
+  assert.equal(parts[0].content, source);
+});
+
+
+test('handles totals that cannot satisfy both size bounds without creating extremely small parts', () => {
+  const utils = require('../src/import-utils');
+  assert.equal(utils.estimatePartCount(155_000), 1);
+  assert.equal(utils.estimatePartCount(180_000), 2);
+});
+
+
+test('falls back to paragraph boundaries when whole-chapter grouping would leave an oversized final part', () => {
+  const paragraph = Array(10_000).fill('x').join(' ');
+  const chapters = [];
+  for (let chapter = 1; chapter <= 10; chapter++) {
+    const body = Array(11).fill(paragraph).join('\n\n');
+    chapters.push(`Chương ${chapter}\n${body}`);
+  }
+  const source = chapters.join('\n\n');
+  const parts = require('../src/import-utils').splitIntoStoryParts(source);
+  assert.equal(parts.length, 9);
+  assert.equal(parts.map(part => part.content).join(''), source);
+  assert.ok(parts.every(part => part.words >= 100_000 && part.words <= 150_000));
+});

@@ -1116,9 +1116,15 @@ function refreshFileImportOptions() {
   $('duplicateModeWrap').hidden = !appendMode;
   $('saveStory').textContent = appendMode && isFilePane ? 'Bổ sung chương vào truyện' : 'Lưu vào thư viện';
   if (!appendMode || !state.pendingFile) {
-    $('appendImportPreview').textContent = state.pendingFile
-      ? `Đã chọn file “${state.pendingFile.name}”. Nội dung sẽ được dùng để tạo một truyện mới.`
-      : 'Chọn file TXT để xem trước nội dung.';
+    if (state.pendingFile) {
+      const words = ImportUtils.countWords(state.pendingFile.content);
+      const partCount = ImportUtils.estimatePartCount(words);
+      $('appendImportPreview').textContent = partCount > 1
+        ? `File “${state.pendingFile.name}” có khoảng ${words.toLocaleString('vi-VN')} từ.\nKhi lưu, ứng dụng sẽ tự chia thành ${partCount} truyện riêng, mục tiêu 100.000–150.000 từ mỗi truyện; ưu tiên ranh giới chương, sau đó đến đoạn văn.\nFile TXT gốc không bị thay đổi.`
+        : `File “${state.pendingFile.name}” có ${words.toLocaleString('vi-VN')} từ.\nNội dung sẽ được lưu thành một truyện vì chưa vượt ngưỡng 150.000 từ.\nFile TXT gốc không bị thay đổi.`;
+    } else {
+      $('appendImportPreview').textContent = 'Chọn file TXT để xem trước nội dung.';
+    }
     return;
   }
 
@@ -1237,6 +1243,48 @@ function addStory(title, content, source) {
   $('fileImportOptions').hidden = true; $('fileImportMode').value = 'new'; $('storyTitleGroup').hidden = false; $('saveStory').textContent = 'Lưu vào thư viện'; $('saveStory').disabled = false;
   persistNow(); renderLibrary(); openStory(item.id, true);
   toast('Đã lưu truyện vào máy tính.');
+  return true;
+}
+
+function addStoriesFromTxt(title, content) {
+  const clean = applyReplacementRules(String(content || ''));
+  if (clean.trim().length < 2) { toast('Nội dung truyện đang trống.'); return false; }
+  const parts = ImportUtils.splitIntoStoryParts(clean);
+  if (parts.length <= 1) return addStory(title, content, 'file');
+  if (parts.some(part => part.content.length > 15 * 1024 * 1024)) {
+    toast('Một phần truyện vượt giới hạn 15 MB. Hãy kiểm tra lại file TXT.');
+    return false;
+  }
+
+  const baseTitle = String(title || 'Truyện chưa đặt tên').trim().slice(0, 135);
+  const partLabel = index => `Phần ${String(index + 1).padStart(2, '0')}`;
+  const summary = `File TXT có ${ImportUtils.countWords(clean).toLocaleString('vi-VN')} từ.\n\nỨng dụng sẽ tạo ${parts.length} truyện riêng:\n${parts.map((part, index) => `${partLabel(index)}: ${part.words.toLocaleString('vi-VN')} từ`).join('\n')}\n\nNội dung vẫn theo đúng thứ tự; ưu tiên không cắt giữa chương. File TXT gốc không bị thay đổi.\n\nTiếp tục?`;
+  if (!confirm(summary)) return false;
+
+  const groupId = `split-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  const createdAt = new Date().toISOString();
+  const items = parts.map((part, index) => ({
+    id: `${Date.now()}-${index}-${Math.random().toString(16).slice(2, 8)}`,
+    title: `${baseTitle} - ${partLabel(index)}`,
+    content: part.content,
+    source: 'file-split',
+    sourceTitle: String(title || 'Truyện chưa đặt tên').trim(),
+    splitGroupId: groupId,
+    splitPartIndex: index,
+    splitPartCount: parts.length,
+    createdAt,
+    progress: 0
+  }));
+
+  state.library.unshift(...items);
+  state.pendingFile = null; state.pendingUrl = null;
+  $('storyTitle').value = ''; $('pastedText').value = ''; $('storyUrl').value = '';
+  $('fileName').textContent = 'Chưa chọn tệp truyện';
+  $('addStatus').textContent = `Đã tạo ${items.length} truyện từ một file TXT.`;
+  $('fileImportOptions').hidden = true; $('fileImportMode').value = 'new';
+  $('storyTitleGroup').hidden = false; $('saveStory').textContent = 'Lưu vào thư viện'; $('saveStory').disabled = false;
+  persistNow(); renderLibrary(); openStory(items[0].id, true);
+  toast(`Đã chia một file TXT thành ${items.length} truyện riêng.`);
   return true;
 }
 
@@ -1386,6 +1434,8 @@ async function init() {
     if (source === 'file') {
       if (!state.pendingFile) { toast('Hãy chọn tệp TXT trước.'); return; }
       content = state.pendingFile.content; title ||= state.pendingFile.name; origin = 'file';
+      addStoriesFromTxt(title, content);
+      return;
     } else if (source === 'paste') {
       content = $('pastedText').value; origin = 'paste';
     } else {
