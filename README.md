@@ -1,4 +1,29 @@
-# Truyện Audio Desktop 1.4.7 (thử nghiệm chia TXT)
+# Truyện Audio Desktop 1.5.2 – nguồn Dịch Tiếng Hoa và Sáng Tác Việt
+
+- Dịch Tiếng Hoa: đường dẫn chương dạng /truyen/<mã truyện>/<mã chương>; ưu tiên hai nhóm điều hướng trước/sau đã quan sát từ trang công khai, bỏ dòng điều khiển cập nhật nội dung, ưu tiên tiêu đề chương. Nếu không nhận diện được, thử vùng nội dung như 1.5.1.
+- Sáng Tác Việt: nhận diện domain, hướng dẫn dùng URL chương; vẫn dùng bộ trích xuất chung. Chưa xác minh được HTML của chương mẫu nên không có selector riêng đã xác thực.
+- Nhập thủ công ngay trong tab URL: dán văn bản đã sao chép hợp lệ, xem trước, sửa và giữ URL nguồn. Không tự vượt đăng nhập, paywall hoặc chống bot.
+- Từ chối link trang chủ/mục lục dạng đã nhận diện, thêm kiểm thử HTML giả lập. Chưa kiểm chứng trích xuất trực tiếp bằng EXE trên hai nguồn.
+
+## Truyện Audio Desktop 1.5.1 – nhập website linh hoạt
+
+- Tự động: ưu tiên các vùng nội dung chương thường gặp (#chapter-c, #chapter-content, .chapter-content, .reading-content...) rồi thử phương pháp hai cụm điều hướng. Không lấy toàn bộ trang khi không nhận diện được chương.
+- Chính xác: giữ nguyên cơ chế hai cụm điều hướng của 1.4.7.
+- Thủ công: nhập CSS selector chọn một vùng chương cụ thể. Xem trước toàn bộ nội dung, chỉnh sửa, lưu URL nguồn và phương pháp nhận diện hiển thị trước khi lưu.
+- Giới hạn dữ liệu HTTP 8 MiB khi đọc, timeout 25 giây, hỗ trợ charset khai báo, kiểm tra địa chỉ DNS/IP công khai ở mỗi lần chuyển hướng (kiểm tra trước khi fetch, không phải DNS pinning). Không vượt đăng nhập, chống bot hay paywall; không thu thập nhiều chương tự động.
+- Kiểm thử HTML mẫu cho các kiểu nhận diện, lọc nội dung, từ chối trang không rõ ràng. Chưa kiểm tra website thật; các website tải JavaScript cần dùng chức năng dán văn bản.
+
+## Truyện Audio Desktop 1.5.0 – nâng cấp độ ổn định
+
+- Lưu thư viện theo hàng đợi; ghi tệp tạm rồi thay thế, giữ bản trước tại library.json.bak. Nếu file chính lỗi, thử phục hồi bản dự phòng, không tự ghi đè bằng thư viện trống. Khi lưu sau phục hồi, bản lỗi được giữ riêng.
+- Lưu tiến độ khi phát liên tục mỗi khoảng 15 giây và yêu cầu lưu trước khi đóng ứng dụng. Chỉ cho một phiên ứng dụng chạy đồng thời.
+- Giảm việc đếm lại số từ khi tìm kiếm; chia đoạn phát theo ranh giới chương bằng con trỏ tuần tự. Chặn callback giọng Windows cũ sau khi đổi đoạn.
+- Google TTS: timeout 30 giây cho yêu cầu Google, cache audio giới hạn 512 MiB; lỗi cache không làm hỏng phát audio.
+- Cài đặt có nút Khôi phục từ ZIP (PC): chỉ hỗ trợ ZIP backup.json do app Desktop xuất, kiểm tra kích thước/CRC, hỏi xác nhận trước khi thay thế và giữ bản thư viện trước đó. Không nhập audio hoặc OAuth.
+- Build Windows gồm Setup EXE và Portable EXE. Portable dùng cùng thư mục dữ liệu người dùng Windows; không mang dữ liệu theo file EXE.
+- npm test tự chạy trước đóng gói. Cần kiểm thử giao diện trên Windows sau khi CI thành công. SQLite và đồng bộ Android chưa thuộc bản này.
+
+## Tài liệu phiên bản 1.4.7 (tham khảo)
 
 Ứng dụng Electron nghe truyện văn bản trên Windows. Thư viện lưu cục bộ trên máy; không yêu cầu máy chủ riêng, đồng bộ Wi-Fi hay dịch vụ Cloud để dùng các chức năng cơ bản.
 
@@ -37,7 +62,7 @@
 1. Giải nén thư mục `TruyenAudioDesktop` và đưa toàn bộ nội dung vào repository GitHub riêng (có thể để Private).
 2. Giữ thư mục ẩn `.github/workflows` và file `package.json` ở thư mục gốc.
 3. Mở tab **Actions** → workflow **Build Truyen Audio for Windows** → **Run workflow**, hoặc đẩy commit lên `main`/`master` để workflow tự chạy.
-4. Khi build thành công, tải artifact `Truyen-Audio-Windows-Installer`, giải nén và chạy `Truyen-Audio-Setup-1.4.7.exe`.
+4. Khi build thành công, tải artifact `Truyen-Audio-Windows-Installer`, giải nén và chạy `Truyen-Audio-Setup-1.5.2.exe`.
 5. Workflow cài các dependency trong `package.json`, kiểm tra cú pháp JavaScript rồi đóng gói NSIS.
 
 ## Chạy thử khi có Node.js
@@ -59,7 +84,7 @@ npm run dist:win
 
 Ứng dụng lưu `library.json`, thông tin xác thực Google đã mã hóa và bộ nhớ đệm âm thanh trong thư mục dữ liệu riêng của Truyện Audio dưới hồ sơ người dùng Windows (`app.getPath('userData')`). Dùng **Cài đặt → Xuất dữ liệu** để tạo ZIP (khôi phục trên Android) và/hoặc TXT (đọc, lưu trữ). Khi chọn TXT, có thể xuất mỗi truyện thành một file hoặc gộp tất cả truyện. Nội dung TXT là bản đang lưu trong thư viện sau chỉnh sửa, UTF-8; không kèm audio.
 
-Bản 1.4.2 chỉ triển khai xuất dữ liệu; không có chức năng nhập ZIP, đồng bộ Wi-Fi hoặc đồng bộ Cloud tự động. Tích hợp Google Drive API có thể bổ sung sau khi app ổn định.
+Bản 1.5.0 hỗ trợ khôi phục ZIP do bản PC xuất; chưa có đồng bộ Wi-Fi hoặc đồng bộ Cloud tự động. Tích hợp Google Drive API có thể bổ sung sau khi app ổn định.
 
 ## Google Text-to-Speech
 

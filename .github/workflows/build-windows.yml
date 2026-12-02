@@ -4,7 +4,7 @@ name: Build Truyen Audio for Windows
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [main, master, 'upgrade/**']
 
 permissions:
   contents: read
@@ -31,8 +31,12 @@ jobs:
           node --check src/main.js
           node --check src/preload.js
           node --check src/renderer.js
+          node --check src/library-store.js
+          node --check src/audio-cache.js
+          node --check src/backup-utils.js
+          node --check src/web-import-utils.js
 
-      - name: Build Windows installer
+      - name: Build Windows installer and portable (runs npm test first)
         run: npm run dist:win -- --publish never
 
       - name: Upload installer

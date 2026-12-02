@@ -35,16 +35,40 @@ function activeStory() {
   return state.library.find(item => item.id === state.activeId) || null;
 }
 
-function persistNow() {
-  clearTimeout(state.saveTimer);
-  return window.audioAPI.saveLibrary({ library: state.library, settings: state.settings })
-    .catch(error => toast(`Không lưu được dữ liệu: ${error.message}`));
+let libraryReady = false, restoring = false, saveInFlight = Promise.resolve(true);
+let progressTimer = null;
+async function flushLibrary() {
+  if (!libraryReady || restoring) throw new Error('Thư viện chưa sẵn sàng để lưu.');
+  clearTimeout(state.saveTimer); state.saveTimer = null;
+  clearTimeout(progressTimer); progressTimer = null;
+  if (activeStory()) activeStory().progress = state.position;
+  const previous = saveInFlight;
+  const operation = previous.catch(() => {}).then(() =>
+    window.audioAPI.saveLibrary({ library: state.library, settings: state.settings }));
+  saveInFlight = operation;
+  return operation;
 }
-
+function persistNow() {
+  if (!libraryReady || restoring) return Promise.resolve(false);
+  return flushLibrary().catch(error => { toast('Không lưu được dữ liệu: ' + error.message); return false; });
+}
 function scheduleSave() {
+  if (!libraryReady || restoring) return;
   clearTimeout(state.saveTimer);
   state.saveTimer = setTimeout(() => { persistNow(); }, 900);
 }
+function scheduleProgressSave() {
+  if (!libraryReady || restoring || progressTimer) return;
+  progressTimer = setTimeout(() => { progressTimer = null; persistNow(); }, 15000);
+}
+window.audioAPI.onFlushRequest(async () => {
+  try {
+    if (!libraryReady) { window.audioAPI.flushResult(true); return; }
+    stopSpeech(false);
+    await flushLibrary();
+    window.audioAPI.flushResult(true);
+  } catch { window.audioAPI.flushResult(false); }
+});
 
 function showView(view) {
   if (!viewTitles[view]) return;
@@ -64,11 +88,19 @@ function applyTheme() {
   $('themeToggle').textContent = state.settings.theme === 'dark' ? '☼ Giao diện' : '☾ Giao diện';
 }
 
+const storyWordCounts = new WeakMap();
+function storyWordCount(story) {
+  const known = storyWordCounts.get(story);
+  if (known && known.content === story.content) return known.count;
+  const count = wordCount(story.content);
+  storyWordCounts.set(story, { content: story.content, count });
+  return count;
+}
 function renderLibrary() {
   const query = $('searchInput').value.trim().toLocaleLowerCase('vi');
   const filtered = state.library.filter(item => item.title.toLocaleLowerCase('vi').includes(query));
   $('statStories').textContent = state.library.length;
-  $('statWords').textContent = state.library.reduce((sum, item) => sum + wordCount(item.content), 0).toLocaleString('vi-VN');
+  $('statWords').textContent = state.library.reduce((sum, item) => sum + storyWordCount(item), 0).toLocaleString('vi-VN');
   if ($('appendTargetStory')) refreshAppendTargetOptions();
   $('statProgress').textContent = state.library.filter(item => (item.progress || 0) > 0).length;
   const grid = $('storyGrid');
@@ -88,7 +120,7 @@ function renderLibrary() {
     const icon = document.createElement('div'); icon.className = 'story-icon'; icon.textContent = '♫';
     const title = document.createElement('h3'); title.textContent = item.title;
     const meta = document.createElement('div'); meta.className = 'story-meta';
-    meta.textContent = `${wordCount(item.content).toLocaleString('vi-VN')} từ · ${new Date(item.createdAt).toLocaleDateString('vi-VN')}`;
+    meta.textContent = `${storyWordCount(item).toLocaleString('vi-VN')} từ · ${new Date(item.createdAt).toLocaleDateString('vi-VN')}`;
     const progress = document.createElement('div'); progress.className = 'story-progress';
     const fill = document.createElement('span');
     const percent = item.content.length ? Math.min(100, Math.round((item.progress || 0) / item.content.length * 100)) : 0;
@@ -108,10 +140,12 @@ function renderLibrary() {
 
 function splitIntoChunks(text, maxLength = 230, chapterBoundaries = []) {
   const chunks = [];
-  let start = 0;
+  let start = 0, boundaryIndex = 0;
   while (start < text.length) {
     let end = Math.min(start + maxLength, text.length);
-    const nextBoundary = chapterBoundaries.find(boundary => boundary > start && boundary < end);
+    while (boundaryIndex < chapterBoundaries.length && chapterBoundaries[boundaryIndex] <= start) boundaryIndex++;
+    const boundary = chapterBoundaries[boundaryIndex];
+    const nextBoundary = boundary < end ? boundary : undefined;
     if (nextBoundary !== undefined) end = nextBoundary;
     if (end < text.length && nextBoundary === undefined) {
       const windowText = text.slice(start, end);
@@ -703,7 +737,7 @@ function updateProgress() {
   const chapterTitle = state.chapters[chapterIndex]?.title || '';
   $('miniSub').textContent = `${Math.round(state.position / total * 100)}% · ${chapterTitle} · ${state.isPlaying ? 'Đang phát' : 'Tạm dừng'}`;
   updateActiveParagraph();
-  scheduleSave();
+  scheduleProgressSave();
 }
 
 function renderChapters() {
@@ -878,6 +912,7 @@ function speakFrom(globalPosition) {
     toast('Windows chưa cung cấp giọng đọc. Hãy kiểm tra cài đặt giọng nói hoặc chọn Google.');
     return;
   }
+  state.utterance = null;
   synth.cancel();
   state.cloudSession++;
   state.cloudActive = false;
@@ -892,6 +927,7 @@ function speakFrom(globalPosition) {
 async function speakCloudFrom(globalPosition) {
   const story = activeStory();
   if (!story) return;
+  state.utterance = null;
   synth.cancel();
   state.cloudAudio.pause(); state.cloudAudio.removeAttribute('src'); state.cloudAudio.load();
   state.chunks = splitIntoChunks(story.content, 1000, chapterBoundaries());
@@ -974,8 +1010,9 @@ function speakCurrentChunk() {
   const voice = selectedVoice();
   if (voice) { utterance.voice = voice; utterance.lang = voice.lang || 'vi-VN'; }
   state.utterance = utterance;
-  utterance.onstart = () => setPlaying(true);
+  utterance.onstart = () => { if (state.utterance === utterance) setPlaying(true); };
   utterance.onboundary = event => {
+    if (state.utterance !== utterance) return;
     if (typeof event.charIndex === 'number') {
       state.position = Math.min(story.content.length, chunk.start + localOffset + event.charIndex);
       if (!state.isSeeking) updateProgress();
@@ -996,6 +1033,7 @@ function speakCurrentChunk() {
     } else { setPlaying(false); toast('Đã đọc hết truyện.'); }
   };
   utterance.onerror = event => {
+    if (state.utterance !== utterance) return;
     if (event.error !== 'canceled' && event.error !== 'interrupted') {
       setPlaying(false); toast(`Bộ đọc gặp lỗi: ${event.error || 'không xác định'}`);
     }
@@ -1007,12 +1045,13 @@ function speakCurrentChunk() {
 function stopSpeech(save = true) {
   clearChapterTimer();
   state.awaitingQueue = false;
+  state.utterance = null;
   if (synth) synth.cancel();
   state.cloudSession++; state.cloudActive = false; state.cloudPending = false; state.cloudSegment = null;
   if (state.cloudAudio) { state.cloudAudio.pause(); state.cloudAudio.removeAttribute('src'); state.cloudAudio.load(); }
   state.utterance = null;
   setPlaying(false);
-  if (save && activeStory()) updateProgress();
+  if (save && activeStory()) { updateProgress(); scheduleSave(); }
 }
 
 function togglePlayback() {
@@ -1226,7 +1265,7 @@ function appendFileToExistingStory() {
   return true;
 }
 
-function addStory(title, content, source) {
+function addStory(title, content, source, sourceUrl) {
   const clean = applyReplacementRules(String(content || '').trim());
   if (clean.length < 2) { toast('Nội dung truyện đang trống.'); return false; }
   if (clean.length > 15 * 1024 * 1024) { toast('Nội dung quá lớn (giới hạn 15 MB).'); return false; }
@@ -1235,11 +1274,12 @@ function addStory(title, content, source) {
     title: String(title || 'Truyện chưa đặt tên').trim().slice(0, 160),
     content: clean,
     source: source || 'paste',
+    ...(sourceUrl ? { sourceUrl } : {}),
     createdAt: new Date().toISOString(),
     progress: 0
   };
   state.library.unshift(item);
-  state.pendingFile = null; state.pendingUrl = null;
+  state.pendingFile = null; clearWebPreview();
   $('storyTitle').value = ''; $('pastedText').value = ''; $('storyUrl').value = '';
   $('fileName').textContent = 'Chưa chọn tệp truyện'; $('addStatus').textContent = 'Truyện đã được thêm vào thư viện.';
   $('fileImportOptions').hidden = true; $('fileImportMode').value = 'new'; $('storyTitleGroup').hidden = false; $('saveStory').textContent = 'Lưu vào thư viện'; $('saveStory').disabled = false;
@@ -1279,7 +1319,7 @@ function addStoriesFromTxt(title, content) {
   }));
 
   state.library.unshift(...items);
-  state.pendingFile = null; state.pendingUrl = null;
+  state.pendingFile = null; clearWebPreview();
   $('storyTitle').value = ''; $('pastedText').value = ''; $('storyUrl').value = '';
   $('fileName').textContent = 'Chưa chọn tệp truyện';
   $('addStatus').textContent = `Đã tạo ${items.length} truyện từ một file TXT.`;
@@ -1290,11 +1330,37 @@ function addStoriesFromTxt(title, content) {
   return true;
 }
 
+let webRequestGeneration = 0;
+function updateWebSourceHint() {
+  let host = '', path = '';
+  try { const u = new URL($('storyUrl').value.trim()); host = u.hostname.toLowerCase().replace(/^www\./,''); path = u.pathname.replace(/\/+$/,''); } catch {}
+  $('webSourceHint').textContent = host === 'dichtienghoa.net'
+    ? (!path || /^\/truyen\/\d+$/.test(path) ? 'Dịch Tiếng Hoa: mở chương cụ thể, không dùng link trang chủ hoặc mục lục.' : 'Dịch Tiếng Hoa: ưu tiên hai cụm điều hướng, sau đó nhận diện vùng chương.')
+    : host === 'sangtacviet.com'
+      ? 'Sáng Tác Việt: dùng URL chương cụ thể. Nếu không lấy được, dán phần văn bản đã sao chép bên dưới.'
+      : 'Dán đường dẫn một chương truyện.';
+}
+
+function clearWebPreview() {
+  webRequestGeneration++;
+  const previousTitle = state.pendingUrl?.title;
+  state.pendingUrl = null;
+  if (previousTitle && $('storyTitle').value === previousTitle) $('storyTitle').value = '';
+  $('webPreview').value = '';
+  $('webPreviewInfo').textContent = '';
+  $('webPreviewGroup').hidden = true;
+  updateWebSourceHint();
+  if (currentSource() === 'url') {
+    $('addStatus').textContent = 'Nhập đường dẫn rồi lấy nội dung để xem trước.';
+  }
+}
+
 function currentSource() {
   return document.querySelector('.source-tab.active')?.dataset.source || 'file';
 }
 
 function setSource(source) {
+  if (currentSource() === 'url' && source !== 'url') clearWebPreview();
   document.querySelectorAll('.source-tab').forEach(button => button.classList.toggle('active', button.dataset.source === source));
   document.querySelectorAll('.source-pane').forEach(pane => pane.classList.toggle('active', pane.id === `source-${source}`));
   if ($('fileImportOptions')) refreshFileImportOptions();
@@ -1313,7 +1379,12 @@ async function init() {
     const saved = await window.audioAPI.loadLibrary();
     if (Array.isArray(saved.library)) state.library = saved.library.filter(item => item && typeof item.content === 'string' && typeof item.title === 'string');
     if (saved.settings && typeof saved.settings === 'object') state.settings = { ...state.settings, ...saved.settings };
-  } catch (error) { toast(`Không tải được thư viện: ${error.message}`); }
+    libraryReady = true;
+    if (saved.recovered) alert('Đã phục hồi thư viện từ bản dự phòng. Bản dữ liệu bị lỗi sẽ được giữ riêng khi lưu.');
+  } catch (error) {
+    alert('Không tải được thư viện: ' + error.message + '\nỨng dụng không lưu đè dữ liệu. Hãy sao lưu thư mục dữ liệu trước khi sửa lỗi.');
+    return;
+  }
   state.settings.rate = Math.min(2.5, Math.max(0.6, Number(state.settings.rate) || 1));
   if (!Array.isArray(state.settings.replacementRules)) state.settings.replacementRules = [];
   state.playQueue = PlayerUtils.normalizeQueue(state.settings.playQueue, state.library);
@@ -1361,6 +1432,18 @@ async function init() {
     renderReplacementRules(); scheduleSave();
   });
   $('applyRulesCurrentStory').addEventListener('click', applyRulesToCurrentStory);
+  $('restoreBackup').addEventListener('click', async () => {
+    if (restoring) return;
+    stopSpeech(false);
+    $('restoreBackup').disabled = true;
+    try {
+      await flushLibrary();
+      restoring = true;
+      const result = await window.audioAPI.restoreBackupZip();
+      if (!result.canceled) { location.reload(); return; }
+    } catch (error) { toast(error.message); $('backupStatus').textContent = error.message; }
+    finally { restoring = false; $('restoreBackup').disabled = false; }
+  });
   $('exportSelected').addEventListener('click', async () => {
     const wantZip = $('exportZipOption').checked;
     const wantTxt = $('exportTxtOption').checked;
@@ -1370,7 +1453,7 @@ async function init() {
     const completed = [];
     const canceled = [];
     try {
-      await window.audioAPI.saveLibrary({ library: state.library, settings: state.settings });
+      await flushLibrary();
       if (wantZip) {
         $('backupStatus').textContent = 'Chọn nơi lưu file ZIP...';
         const zipResult = await window.audioAPI.exportBackupZip();
@@ -1412,18 +1495,50 @@ async function init() {
   $('appendTargetStory').addEventListener('change', refreshFileImportOptions);
   $('duplicateChapterMode').addEventListener('change', refreshFileImportOptions);
 
+  $('storyUrl').addEventListener('input', clearWebPreview);
+  updateWebSourceHint();
+  $('webSelector').addEventListener('input', clearWebPreview);
+  $('webImportMode').addEventListener('change', () => {
+    $('webSelectorGroup').hidden = $('webImportMode').value !== 'selector';
+    clearWebPreview();
+  });
+  $('webManualPaste').addEventListener('click', () => {
+    let url;
+    try {
+      url = new URL($('storyUrl').value.trim());
+      if (!['http:','https:'].includes(url.protocol) || url.username || url.password) throw new Error();
+      url.hash = '';
+    } catch { toast('Nhập địa chỉ HTTP/HTTPS chương hợp lệ trước.'); return; }
+    clearWebPreview();
+    const title = $('storyTitle').value.trim() || 'Chương truyện – ' + url.hostname;
+    if (!$('storyTitle').value.trim()) $('storyTitle').value = title;
+    state.pendingUrl = { title, sourceUrl: url.toString(), method: 'manual' };
+    $('webPreviewInfo').textContent = 'Nhập thủ công · ' + url.toString();
+    $('webPreviewGroup').hidden = false;
+    $('addStatus').textContent = 'Dán nội dung chương đã sao chép, kiểm tra và đặt tên trước khi lưu.';
+    $('webPreview').focus();
+  });
   $('fetchUrl').addEventListener('click', async () => {
     const url = $('storyUrl').value.trim();
     if (!url) { toast('Nhập địa chỉ website trước.'); return; }
+    const mode = $('webImportMode').value, selector = $('webSelector').value.trim();
+    if (mode === 'selector' && !selector) { toast('Nhập CSS selector vùng chương.'); return; }
+    clearWebPreview();
+    const request = webRequestGeneration;
     $('fetchUrl').disabled = true; $('fetchUrl').textContent = 'Đang tải...';
+    $('addStatus').textContent = 'Đang lấy nội dung từ website...';
     try {
-      const result = await window.audioAPI.importWebsite(url);
+      const result = await window.audioAPI.importWebsite(url, { mode, selector });
+      if (request !== webRequestGeneration) return;
       if (!result.content || result.content.length < 80) throw new Error('Không tìm thấy đủ văn bản có thể đọc trên trang này.');
       state.pendingUrl = result;
       if (!$('storyTitle').value.trim()) $('storyTitle').value = result.title;
-      $('addStatus').textContent = `Đã lấy ${result.content.length.toLocaleString('vi-VN')} ký tự. Nhấn “Lưu vào thư viện” để hoàn tất.`;
+      $('webPreview').value = result.content;
+      $('webPreviewInfo').textContent = result.methodLabel + ' · ' + result.sourceUrl;
+      $('webPreviewGroup').hidden = false;
+      $('addStatus').textContent = 'Đã lấy ' + result.content.length.toLocaleString('vi-VN') + ' ký tự. Kiểm tra nội dung xem trước rồi lưu.';
       toast('Đã lấy nội dung website.');
-    } catch (error) { toast(error.message); }
+    } catch (error) { if (request === webRequestGeneration) { $('addStatus').textContent = error.message; toast(error.message); } }
     finally { $('fetchUrl').disabled = false; $('fetchUrl').textContent = 'Lấy nội dung'; }
   });
   $('saveStory').addEventListener('click', () => {
@@ -1442,9 +1557,10 @@ async function init() {
       content = $('pastedText').value; origin = 'paste';
     } else {
       if (!state.pendingUrl) { toast('Hãy nhấn “Lấy nội dung” trước.'); return; }
-      content = state.pendingUrl.content; title ||= state.pendingUrl.title; origin = 'url';
+      content = $('webPreview').value; title ||= state.pendingUrl.title; origin = 'url';
+      if (!content.trim()) { toast('Chưa có nội dung chương để lưu.'); return; }
     }
-    addStory(title, content, origin);
+    addStory(title, content, origin, origin === 'url' ? state.pendingUrl?.sourceUrl : undefined);
   });
 
   $('playPause').addEventListener('click', togglePlayback);
@@ -1524,11 +1640,7 @@ async function init() {
     toast('Đã xóa thư viện.');
   });
 
-  window.addEventListener('beforeunload', () => {
-    if (activeStory()) activeStory().progress = state.position;
-    try { window.audioAPI.saveLibrary({ library: state.library, settings: state.settings }); } catch {}
-    if (synth) synth.cancel();
-  });
+  window.addEventListener('beforeunload', () => { if (synth) synth.cancel(); });
   document.addEventListener('keydown', event => {
     if (event.code === 'Space' && !['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(document.activeElement.tagName)) {
       event.preventDefault(); togglePlayback();
