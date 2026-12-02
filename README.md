@@ -1,4 +1,12 @@
-# Truyện Audio Desktop 1.5.0 – nâng cấp độ ổn định
+# Truyện Audio Desktop 1.5.1 – nhập website linh hoạt
+
+- Tự động: ưu tiên các vùng nội dung chương thường gặp (#chapter-c, #chapter-content, .chapter-content, .reading-content...) rồi thử phương pháp hai cụm điều hướng. Không lấy toàn bộ trang khi không nhận diện được chương.
+- Chính xác: giữ nguyên cơ chế hai cụm điều hướng của 1.4.7.
+- Thủ công: nhập CSS selector chọn một vùng chương cụ thể. Xem trước toàn bộ nội dung, chỉnh sửa, lưu URL nguồn và phương pháp nhận diện hiển thị trước khi lưu.
+- Giới hạn dữ liệu HTTP 8 MiB khi đọc, timeout 25 giây, hỗ trợ charset khai báo, kiểm tra địa chỉ DNS/IP công khai ở mỗi lần chuyển hướng (kiểm tra trước khi fetch, không phải DNS pinning). Không vượt đăng nhập, chống bot hay paywall; không thu thập nhiều chương tự động.
+- Kiểm thử HTML mẫu cho các kiểu nhận diện, lọc nội dung, từ chối trang không rõ ràng. Chưa kiểm tra website thật; các website tải JavaScript cần dùng chức năng dán văn bản.
+
+## Truyện Audio Desktop 1.5.0 – nâng cấp độ ổn định
 
 - Lưu thư viện theo hàng đợi; ghi tệp tạm rồi thay thế, giữ bản trước tại library.json.bak. Nếu file chính lỗi, thử phục hồi bản dự phòng, không tự ghi đè bằng thư viện trống. Khi lưu sau phục hồi, bản lỗi được giữ riêng.
 - Lưu tiến độ khi phát liên tục mỗi khoảng 15 giây và yêu cầu lưu trước khi đóng ứng dụng. Chỉ cho một phiên ứng dụng chạy đồng thời.
@@ -47,7 +55,7 @@
 1. Giải nén thư mục `TruyenAudioDesktop` và đưa toàn bộ nội dung vào repository GitHub riêng (có thể để Private).
 2. Giữ thư mục ẩn `.github/workflows` và file `package.json` ở thư mục gốc.
 3. Mở tab **Actions** → workflow **Build Truyen Audio for Windows** → **Run workflow**, hoặc đẩy commit lên `main`/`master` để workflow tự chạy.
-4. Khi build thành công, tải artifact `Truyen-Audio-Windows-Installer`, giải nén và chạy `Truyen-Audio-Setup-1.5.0.exe`.
+4. Khi build thành công, tải artifact `Truyen-Audio-Windows-Installer`, giải nén và chạy `Truyen-Audio-Setup-1.5.1.exe`.
 5. Workflow cài các dependency trong `package.json`, kiểm tra cú pháp JavaScript rồi đóng gói NSIS.
 
 ## Chạy thử khi có Node.js

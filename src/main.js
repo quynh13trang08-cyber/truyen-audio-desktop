@@ -4,7 +4,9 @@ const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const cheerio = require('cheerio');
+const { extractWebsiteChapter } = require('./web-import-utils');
+const { lookup } = require('node:dns/promises');
+const { isIP } = require('node:net');
 const { sanitizeFileBaseName, formatStoryTxt, formatAllStoriesTxt } = require('./export-utils');
 
 const { createLibraryStore, MAX_BYTES } = require('./library-store');
@@ -412,263 +414,87 @@ ipcMain.handle('tts:synthesize', async (_event, options) => {
 });
 
 
-function extractChapterContent(html, pageUrl) {
-  const $ = cheerio.load(html, { decodeEntities: true });
-  const pageTitle = $('meta[property="og:title"]').attr('content') || $('title').first().text() || new URL(pageUrl).hostname;
-  const linkSelector = 'a,button,[role="link"],[role="button"]';
-
-  // The chapter body must be bounded by two repeated navigation groups:
-  // "Chương trước | Mục lục | Chương sau". We intentionally do not fall
-  // back to guessing the whole article/main/body when those boundaries are absent.
-  function normalizeNavLabel(value) {
-    return String(value || '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/đ/g, 'd').replace(/Đ/g, 'D')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, ' ')
-      .trim();
+function isNonPublicAddress(address) {
+  const h = address.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (isIP(h) === 4) {
+    const [a,b,c] = h.split('.').map(Number);
+    return a === 0 || a === 10 || a === 127 || a >= 224 ||
+      (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) || (a === 192 && (b === 168 || b === 0 || b === 2)) ||
+      (a === 198 && (b === 18 || b === 19 || b === 51 && c === 100)) ||
+      (a === 203 && b === 0 && c === 113);
   }
-
-  function classifyNavLink(element) {
-    const node = $(element);
-    const label = normalizeNavLabel([
-      node.text(),
-      node.attr('aria-label'),
-      node.attr('title'),
-      node.attr('data-title')
-    ].filter(Boolean).join(' '));
-    if (!label) return null;
-    if (/(^|\b)(muc luc|danh sach chuong|table of contents|contents|chapter list|toc)(\b|$)/.test(label)) return 'toc';
-    if (/(^|\b)(chuong\s*)?(truoc|truoc do|previous|prev)(\b|$)/.test(label)) return 'previous';
-    if (/(^|\b)(chuong\s*)?(sau|tiep|tiep theo|ke tiep|next)(\b|$)/.test(label)) return 'next';
-    return null;
-  }
-
-  function isWithin(node, ancestor) {
-    for (let current = node; current; current = current.parent) {
-      if (current === ancestor) return true;
-    }
-    return false;
-  }
-
-  function commonElementAncestor(nodes) {
-    for (let current = nodes[0]?.parent; current; current = current.parent) {
-      if (current.type !== 'tag') continue;
-      if (nodes.every(node => isWithin(node, current))) return current;
-    }
-    return null;
-  }
-
-  // Keep document order for each DOM node so we can cut everything before
-  // the first navigation group and after the second one without parsing the
-  // page as plain text (which could accidentally match sidebar/menu content).
-  const positions = new Map();
-  let domIndex = 0;
-  function indexDom(node) {
-    const first = domIndex++;
-    for (const child of node.children || []) indexDom(child);
-    positions.set(node, { first, last: domIndex - 1 });
-  }
-  const root = $.root()[0];
-  indexDom(root);
-
-  const roleLinks = { previous: [], toc: [], next: [] };
-  $(linkSelector).each((_index, element) => {
-    const role = classifyNavLink(element);
-    if (role && roleLinks[role].length < 20) roleLinks[role].push(element);
-  });
-
-  const candidateMap = new Map();
-  for (const previous of roleLinks.previous) {
-    for (const toc of roleLinks.toc) {
-      for (const next of roleLinks.next) {
-        const selected = [previous, toc, next];
-        const candidate = commonElementAncestor(selected);
-        if (!candidate || ['html', 'body'].includes(String(candidate.name || '').toLowerCase())) continue;
-        const candidatePos = positions.get(candidate);
-        const selectedPositions = selected.map(node => positions.get(node)?.first).filter(Number.isInteger);
-        if (!candidatePos || selectedPositions.length !== 3) continue;
-        const selectedSpan = Math.max(...selectedPositions) - Math.min(...selectedPositions);
-        if (selectedSpan > 100) continue;
-
-        const controls = $(candidate).find(linkSelector).toArray();
-        if (controls.length < 3 || controls.length > 12) continue;
-        const candidateRoles = controls.map(classifyNavLink).filter(Boolean);
-        if (!candidateRoles.includes('previous') || !candidateRoles.includes('toc') || !candidateRoles.includes('next')) continue;
-
-        const textLength = $(candidate).text().replace(/\s+/g, ' ').trim().length;
-        const nodeSpan = candidatePos.last - candidatePos.first;
-        // A navigation group is small. These bounds prevent a page-wide wrapper
-        // (or a wrapper containing the story itself) from being treated as a marker.
-        if (textLength > 900 || nodeSpan > 180) continue;
-
-        const ordered = selected.slice().sort((a, b) => positions.get(a).first - positions.get(b).first);
-        if (ordered[0] !== previous || ordered[1] !== toc || ordered[2] !== next) continue;
-
-        const metric = nodeSpan + textLength * 0.2 + controls.length * 2;
-        const key = `${candidatePos.first}:${candidatePos.last}`;
-        const current = candidateMap.get(key);
-        if (!current || metric < current.metric) {
-          candidateMap.set(key, { node: candidate, first: candidatePos.first, last: candidatePos.last, metric, textLength, nodeSpan });
-        }
-      }
-    }
-  }
-
-  // Collapse nested matches, retaining the smallest DOM element for each group.
-  const rawGroups = [...candidateMap.values()].sort((a, b) => a.metric - b.metric);
-  const groups = [];
-  for (const candidate of rawGroups) {
-    if (groups.some(group => group.node === candidate.node || isWithin(candidate.node, group.node) || isWithin(group.node, candidate.node))) continue;
-    groups.push(candidate);
-  }
-  groups.sort((a, b) => a.first - b.first);
-
-  if (groups.length < 2) {
-    throw new Error('Không tìm thấy đủ hai cụm điều hướng “Chương trước – Mục lục – Chương sau” ở đầu và cuối chương. App không lấy toàn trang để tránh lẫn nội dung bên ngoài.');
-  }
-
-  function collectRangeText(node, from, to, chunks) {
-    const position = positions.get(node);
-    if (!position || position.last < from || position.first > to) return;
-    if (node.type === 'text') {
-      if (position.first >= from && position.first <= to) chunks.push(node.data || '');
-      return;
-    }
-    const tag = String(node.name || '').toLowerCase();
-    if (['script', 'style', 'noscript', 'svg', 'template'].includes(tag)) return;
-    for (const child of node.children || []) collectRangeText(child, from, to, chunks);
-  }
-
-  function countParagraphsInRange(node, from, to) {
-    const position = positions.get(node);
-    if (!position || position.last < from || position.first > to) return 0;
-    let count = node.type === 'tag' && String(node.name || '').toLowerCase() === 'p' ? 1 : 0;
-    for (const child of node.children || []) count += countParagraphsInRange(child, from, to);
-    return count;
-  }
-
-  // If the page has extra navigation groups (for example in a header/sidebar),
-  // select the adjacent pair that encloses the most paragraph-rich chapter text.
-  const intervals = [];
-  for (let i = 0; i < groups.length - 1; i++) {
-    const from = groups[i].last + 1;
-    const to = groups[i + 1].first - 1;
-    if (from > to) continue;
-    const chunks = [];
-    collectRangeText(root, from, to, chunks);
-    const rawText = chunks.join(' ').replace(/\s+/g, ' ').trim();
-    if (rawText.length < 80 || rawText.length > 2_000_000) continue;
-    const paragraphs = countParagraphsInRange(root, from, to);
-    const score = Math.log(rawText.length + 1) * 20 + Math.min(paragraphs, 150) * 8;
-    intervals.push({ from, to, rawLength: rawText.length, paragraphs, score });
-  }
-
-  intervals.sort((a, b) => b.score - a.score);
-  const selectedInterval = intervals[0];
-  if (!selectedInterval) {
-    throw new Error('Đã thấy cụm điều hướng nhưng không tìm được phần văn bản đủ dài nằm giữa hai cụm. App không lấy toàn trang.');
-  }
-
-  // Physically prune all DOM nodes outside the selected interval. Ancestor
-  // wrappers are retained only when they contain part of the chapter range.
-  function pruneOutsideRange(node) {
-    for (const child of [...(node.children || [])]) {
-      const position = positions.get(child);
-      if (!position || position.last < selectedInterval.from || position.first > selectedInterval.to) {
-        $(child).remove();
-      } else {
-        pruneOutsideRange(child);
-      }
-    }
-  }
-  pruneOutsideRange(root);
-
-  // Strip remaining page chrome that happens to sit between the two markers.
-  $('script,style,noscript,svg,iframe,header,footer,nav,aside,form,button,input,select,textarea,canvas,video,audio,source,figure,figcaption,template,[hidden],[aria-hidden="true"]').remove();
-  const noisePattern = /(sidebar|side-bar|widget|comment|reply|related|recommend|suggest|advert|(^|[-_\s])ads?($|[-_\s])|banner|toolbar|breadcrumb|pagination|social|share|menu|navbar|navigation|author-box|rating|catalog|ranking|chapter-list|list-chapter)/i;
-  $('[id], [class]').each((_index, element) => {
-    const marker = `${$(element).attr('id') || ''} ${$(element).attr('class') || ''}`;
-    if (noisePattern.test(marker)) $(element).remove();
-  });
-
-  // Chapter headings are metadata, not part of the spoken chapter body.
-  $('h1,h2,h3,.chapter-title,.title-chapter,.book-title,.story-title,.entry-title').remove();
-
-  const body = $('body').length ? $('body') : $.root();
-  let textHtml = body.html() || '';
-  textHtml = textHtml
-    .replace(/<(br|hr)\b[^>]*>/gi, '\n')
-    .replace(/<\/(p|div|section|article|blockquote|li|h[1-6])\s*>/gi, '\n\n')
-    .replace(/<[^>]+>/g, ' ');
-  const decoded = cheerio.load(`<div>${textHtml}</div>`).text();
-  const normalized = decoded
-    .replace(/\u00a0/g, ' ')
-    .replace(/[\t\r ]+/g, ' ')
-    .replace(/ *\n */g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .split('\n')
-    .map(line => line.trim())
-    .filter(Boolean)
-    .join('\n\n')
-    .trim();
-
-  if (normalized.length < 80) throw new Error('Nội dung nằm giữa hai cụm điều hướng quá ngắn; app đã từ chối lấy thêm nội dung bên ngoài.');
-  return { title: String(pageTitle).replace(/\s+/g, ' ').trim().slice(0, 160), content: normalized };
+  // Permit globally routed unicast only, excluding documentation/transition
+  // prefixes. IPv4-mapped IPv6, local and link-local are not permitted.
+  if (isIP(h) === 6) return !/^[23][0-9a-f]{0,3}:/.test(h) || /^2001:(?:db8|0|[0-9a-f]):/i.test(h) || /^2002:/i.test(h);
+  return true;
 }
-
-function isPrivateHost(hostname) {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  return h === 'localhost' || h.endsWith('.localhost') || h === '::1' ||
-    /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) ||
-    /^169\.254\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+async function validatePublicUrl(value) {
+  let parsed;
+  try { parsed = new URL(String(value)); } catch { throw new Error('Đường dẫn website không hợp lệ.'); }
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password ||
+      parsed.port && !['80','443'].includes(parsed.port)) throw new Error('Chỉ hỗ trợ URL HTTP/HTTPS công khai, không có thông tin đăng nhập hoặc cổng tùy chỉnh.');
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g,'').replace(/\.$/,'');
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || !host.includes('.') && !isIP(host)) throw new Error('Không hỗ trợ địa chỉ mạng nội bộ.');
+  const addresses = isIP(host) ? [{ address: host }] : await lookup(host,{ all: true });
+  if (!addresses.length || addresses.some(item => isNonPublicAddress(item.address))) throw new Error('Không hỗ trợ địa chỉ mạng nội bộ hoặc dành riêng.');
+  parsed.hash = '';
+  return parsed;
 }
-
-ipcMain.handle('web:import', async (_event, rawUrl) => {
-  function validatePublicUrl(value) {
-    let parsed;
-    try { parsed = new URL(String(value)); } catch { throw new Error('Đường dẫn website không hợp lệ.'); }
-    if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('Chỉ hỗ trợ địa chỉ bắt đầu bằng http:// hoặc https://.');
-    if (parsed.username || parsed.password) throw new Error('Không hỗ trợ URL có thông tin đăng nhập.');
-    if (isPrivateHost(parsed.hostname)) throw new Error('Không thể đọc địa chỉ mạng nội bộ.');
-    return parsed;
-  }
-
-  let url = validatePublicUrl(rawUrl);
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15000);
+async function readLimitedText(response, limit = 8 * 1024 * 1024) {
+  const size = Number(response.headers.get('content-length'));
+  if (Number.isFinite(size) && size > limit) { await response.body?.cancel(); throw new Error('Trang quá lớn (giới hạn 8 MB).'); }
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('Website không có nội dung.');
+  const chunks = [];
+  let count = 0;
   try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      count += value.byteLength;
+      if (count > limit) { await reader.cancel(); throw new Error('Trang quá lớn (giới hạn 8 MB).'); }
+      chunks.push(Buffer.from(value));
+    }
+  } finally { reader.releaseLock(); }
+  const body = Buffer.concat(chunks, count);
+  const declared = /charset\s*=\s*["']?([\w-]+)/i.exec(response.headers.get('content-type') || '')?.[1] ||
+    /charset\s*=\s*["']?([\w-]+)/i.exec(body.subarray(0,8192).toString('ascii'))?.[1] || 'utf-8';
+  try { return new TextDecoder(declared).decode(body); }
+  catch { return new TextDecoder('utf-8').decode(body); }
+}
+ipcMain.handle('web:import', async (_event, rawUrl, options) => {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 25000);
+  try {
+    let url = await validatePublicUrl(rawUrl);
     let response;
-    // Tự xử lý redirect để kiểm tra lại đích đến, tránh chuyển hướng sang mạng nội bộ.
     for (let redirects = 0; redirects <= 5; redirects++) {
       response = await net.fetch(url.toString(), {
-        method: 'GET',
-        redirect: 'manual',
-        signal: controller.signal,
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; TruyenAudioDesktop/1.0)' }
+        method: 'GET', redirect: 'manual', credentials: 'omit', signal: controller.signal,
+        headers: { 'User-Agent': 'TruyenAudioDesktop/1.5.1', 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'vi,en;q=0.8' }
       });
-      if (![301, 302, 303, 307, 308].includes(response.status)) break;
+      if (![301,302,303,307,308].includes(response.status)) break;
       const location = response.headers.get('location');
-      if (!location) throw new Error('Website chuyển hướng không hợp lệ.');
-      if (redirects === 5) throw new Error('Website chuyển hướng quá nhiều lần.');
-      url = validatePublicUrl(new URL(location, url).toString());
+      await response.body?.cancel();
+      if (!location || redirects === 5) throw new Error('Website chuyển hướng không hợp lệ hoặc quá nhiều lần.');
+      url = await validatePublicUrl(new URL(location,url).toString());
     }
-    if (!response || !response.ok) throw new Error(`Website trả về mã ${response?.status || 'không xác định'}.`);
-    const contentType = response.headers.get('content-type') || '';
-    if (!contentType.includes('text/') && !contentType.includes('application/xhtml')) {
-      throw new Error('Trang này không trả về nội dung HTML/văn bản có thể đọc.');
+    if (!response || !response.ok) {
+      const code = response?.status;
+      await response?.body?.cancel();
+      if ([401,403,429].includes(code)) throw new Error('Website hạn chế truy cập (HTTP ' + code + '). App không vượt qua đăng nhập hoặc chống bot.');
+      throw new Error('Website trả về mã ' + (code || 'không xác định') + '.');
     }
-    const html = await response.text();
-    if (html.length > 8 * 1024 * 1024) throw new Error('Trang quá lớn để nhập (giới hạn 8 MB).');
-    const extracted = extractChapterContent(html, url.toString());
+    const type = response.headers.get('content-type') || '';
+    if (!type.includes('text/html') && !type.includes('application/xhtml')) { await response.body?.cancel(); throw new Error('Website không trả về HTML.'); }
+    const html = await readLimitedText(response);
+    const extracted = extractWebsiteChapter(html,url.toString(), options && typeof options === 'object' ? options : {});
     return { ...extracted, sourceUrl: url.toString() };
   } catch (error) {
-    if (error.name === 'AbortError') throw new Error('Đã hết thời gian chờ khi tải trang.');
+    if (controller.signal.aborted) throw new Error('Đã hết thời gian chờ tải website.');
     throw new Error(error.message || 'Không thể tải nội dung website.');
-  } finally {
-    clearTimeout(timeout);
-  }
+  } finally { clearTimeout(timeout); }
 });
 
 const gotLock = app.requestSingleInstanceLock();

@@ -1265,7 +1265,7 @@ function appendFileToExistingStory() {
   return true;
 }
 
-function addStory(title, content, source) {
+function addStory(title, content, source, sourceUrl) {
   const clean = applyReplacementRules(String(content || '').trim());
   if (clean.length < 2) { toast('Nội dung truyện đang trống.'); return false; }
   if (clean.length > 15 * 1024 * 1024) { toast('Nội dung quá lớn (giới hạn 15 MB).'); return false; }
@@ -1274,11 +1274,12 @@ function addStory(title, content, source) {
     title: String(title || 'Truyện chưa đặt tên').trim().slice(0, 160),
     content: clean,
     source: source || 'paste',
+    ...(sourceUrl ? { sourceUrl } : {}),
     createdAt: new Date().toISOString(),
     progress: 0
   };
   state.library.unshift(item);
-  state.pendingFile = null; state.pendingUrl = null;
+  state.pendingFile = null; clearWebPreview();
   $('storyTitle').value = ''; $('pastedText').value = ''; $('storyUrl').value = '';
   $('fileName').textContent = 'Chưa chọn tệp truyện'; $('addStatus').textContent = 'Truyện đã được thêm vào thư viện.';
   $('fileImportOptions').hidden = true; $('fileImportMode').value = 'new'; $('storyTitleGroup').hidden = false; $('saveStory').textContent = 'Lưu vào thư viện'; $('saveStory').disabled = false;
@@ -1318,7 +1319,7 @@ function addStoriesFromTxt(title, content) {
   }));
 
   state.library.unshift(...items);
-  state.pendingFile = null; state.pendingUrl = null;
+  state.pendingFile = null; clearWebPreview();
   $('storyTitle').value = ''; $('pastedText').value = ''; $('storyUrl').value = '';
   $('fileName').textContent = 'Chưa chọn tệp truyện';
   $('addStatus').textContent = `Đã tạo ${items.length} truyện từ một file TXT.`;
@@ -1327,6 +1328,19 @@ function addStoriesFromTxt(title, content) {
   persistNow(); renderLibrary(); openStory(items[0].id, true);
   toast(`Đã chia một file TXT thành ${items.length} truyện riêng.`);
   return true;
+}
+
+let webRequestGeneration = 0;
+function clearWebPreview() {
+  webRequestGeneration++;
+  state.pendingUrl = null;
+  $('webPreview').value = '';
+  $('webPreviewInfo').textContent = '';
+  $('webPreviewGroup').hidden = true;
+  if (currentSource() === 'url') {
+    $('storyTitle').value = '';
+    $('addStatus').textContent = 'Nhập đường dẫn rồi lấy nội dung để xem trước.';
+  }
 }
 
 function currentSource() {
@@ -1468,18 +1482,33 @@ async function init() {
   $('appendTargetStory').addEventListener('change', refreshFileImportOptions);
   $('duplicateChapterMode').addEventListener('change', refreshFileImportOptions);
 
+  $('storyUrl').addEventListener('input', clearWebPreview);
+  $('webSelector').addEventListener('input', clearWebPreview);
+  $('webImportMode').addEventListener('change', () => {
+    $('webSelectorGroup').hidden = $('webImportMode').value !== 'selector';
+    clearWebPreview();
+  });
   $('fetchUrl').addEventListener('click', async () => {
     const url = $('storyUrl').value.trim();
     if (!url) { toast('Nhập địa chỉ website trước.'); return; }
+    const mode = $('webImportMode').value, selector = $('webSelector').value.trim();
+    if (mode === 'selector' && !selector) { toast('Nhập CSS selector vùng chương.'); return; }
+    clearWebPreview();
+    const request = webRequestGeneration;
     $('fetchUrl').disabled = true; $('fetchUrl').textContent = 'Đang tải...';
+    $('addStatus').textContent = 'Đang lấy nội dung từ website...';
     try {
-      const result = await window.audioAPI.importWebsite(url);
+      const result = await window.audioAPI.importWebsite(url, { mode, selector });
+      if (request !== webRequestGeneration) return;
       if (!result.content || result.content.length < 80) throw new Error('Không tìm thấy đủ văn bản có thể đọc trên trang này.');
       state.pendingUrl = result;
-      if (!$('storyTitle').value.trim()) $('storyTitle').value = result.title;
-      $('addStatus').textContent = `Đã lấy ${result.content.length.toLocaleString('vi-VN')} ký tự. Nhấn “Lưu vào thư viện” để hoàn tất.`;
+      $('storyTitle').value = result.title;
+      $('webPreview').value = result.content;
+      $('webPreviewInfo').textContent = result.methodLabel + ' · ' + result.sourceUrl;
+      $('webPreviewGroup').hidden = false;
+      $('addStatus').textContent = 'Đã lấy ' + result.content.length.toLocaleString('vi-VN') + ' ký tự. Kiểm tra nội dung xem trước rồi lưu.';
       toast('Đã lấy nội dung website.');
-    } catch (error) { toast(error.message); }
+    } catch (error) { if (request === webRequestGeneration) { $('addStatus').textContent = error.message; toast(error.message); } }
     finally { $('fetchUrl').disabled = false; $('fetchUrl').textContent = 'Lấy nội dung'; }
   });
   $('saveStory').addEventListener('click', () => {
@@ -1498,9 +1527,9 @@ async function init() {
       content = $('pastedText').value; origin = 'paste';
     } else {
       if (!state.pendingUrl) { toast('Hãy nhấn “Lấy nội dung” trước.'); return; }
-      content = state.pendingUrl.content; title ||= state.pendingUrl.title; origin = 'url';
+      content = $('webPreview').value; title ||= state.pendingUrl.title; origin = 'url';
     }
-    addStory(title, content, origin);
+    addStory(title, content, origin, origin === 'url' ? state.pendingUrl?.sourceUrl : undefined);
   });
 
   $('playPause').addEventListener('click', togglePlayback);

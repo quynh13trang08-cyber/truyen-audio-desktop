@@ -7,7 +7,7 @@ contextBridge.exposeInMainWorld('audioAPI', {
   restoreBackupZip: () => ipcRenderer.invoke('backup:restore-zip'),
   saveLibrary: data => ipcRenderer.invoke('library:save', data),
   openTextFile: () => ipcRenderer.invoke('file:open-text'),
-  importWebsite: url => ipcRenderer.invoke('web:import', url),
+  importWebsite: (url, options) => ipcRenderer.invoke('web:import', url, options),
   getTtsStatus: () => ipcRenderer.invoke('tts:status'),
   connectGoogle: details => ipcRenderer.invoke('tts:connect', details),
   clearTtsKey: () => ipcRenderer.invoke('tts:clear-key'),
