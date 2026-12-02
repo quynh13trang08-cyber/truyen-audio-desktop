@@ -296,6 +296,14 @@ function extractWebsiteChapter(html, pageUrl, options = {}) {
   if (isBlocked($)) throw new Error('Website yêu cầu xác minh hoặc chặn truy cập tự động. Hãy sử dụng nội dung bạn có quyền truy cập bằng cách dán văn bản.');
   const profile = sourceProfile(pageUrl);
   if (profile.isListing) throw new Error('Đây là trang chủ hoặc trang thông tin truyện của ' + profile.name + '. Hãy mở một chương và sao chép đường dẫn chương.');
+  if (profile.id === 'dth') {
+    // Remove the observed refresh control before extracting, so it cannot
+    // be joined to the first paragraph when markup has no intervening newline.
+    $('a,button,[role="button"],span').each((_, node) => {
+      if ($(node).text().replace(/\s+/g,' ').trim().toLocaleLowerCase('vi') === 'cập nhật lại nội dung') $(node).remove();
+    });
+    html = $.html();
+  }
   const mode = options.mode || 'auto';
   if (!['auto','strict','selector'].includes(mode)) throw new Error('Chế độ nhập website không hợp lệ.');
   const finish = result => profile.id === 'dth' ? cleanDthResult(result,$) : result;
