@@ -46,3 +46,24 @@ test('ignores hidden chapter clones and inline-style hidden content', () => {
   const html = '<div hidden><div class="chapter-content">'+p2+'</div></div><div id="chapter-c"><p>'+p1+'</p><div style="display: none">NOISE</div></div>';
   assert.equal(extractWebsiteChapter(html,url).content,p1);
 });
+
+test('Dich Tieng Hoa prefers observed paired button navigation and chapter heading', () => {
+  const buttons = '<div><button>⬅ Chương trước</button><button>Mục lục</button><button>Chương sau ➡</button></div>';
+  const bottom = '<div><button>⬅ Trước</button><button>Mục lục</button><button>Sau ➡</button></div>';
+  const html = '<title>Trang truyện</title><h1>Chương 1: Khởi đầu</h1>'+buttons+'<div><a>Cập nhật lại nội dung</a><p>'+p1+'</p><p>'+p2+'</p></div>'+bottom;
+  const result = extractWebsiteChapter(html,'https://dichtienghoa.net/truyen/3303/3366300');
+  assert.equal(result.method,'strict');
+  assert.equal(result.title,'Chương 1: Khởi đầu');
+  assert.ok(result.content.includes(p1) && result.content.includes(p2));
+  assert.ok(!result.content.includes('Cập nhật lại nội dung'));
+});
+test('source profiles reject known home and book listing URLs without taking page chrome', () => {
+  for (const url of ['https://dichtienghoa.net/','https://dichtienghoa.net/truyen/3303','https://sangtacviet.com/','https://sangtacviet.com/truyen/jjwxc/1/8725299/']) {
+    assert.throws(() => extractWebsiteChapter('<div id="chapter-c">'+p1+p2+'</div>',url),/mở một chương/);
+  }
+});
+test('Sang Tac Viet chapter URL uses generic extraction if a standard chapter region is present', () => {
+  const result = extractWebsiteChapter('<div class="chapter-content">'+p1+'</div>','https://sangtacviet.com/truyen/jjwxc/1/8725299/21/');
+  assert.equal(result.content,p1);
+  assert.match(result.methodLabel,/Sáng Tác Việt/);
+});

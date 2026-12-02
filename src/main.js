@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const { extractWebsiteChapter } = require('./web-import-utils');
+const { extractWebsiteChapter, sourceProfile } = require('./web-import-utils');
 const { lookup } = require('node:dns/promises');
 const { isIP } = require('node:net');
 const { sanitizeFileBaseName, formatStoryTxt, formatAllStoriesTxt } = require('./export-utils');
@@ -470,9 +470,11 @@ ipcMain.handle('web:import', async (_event, rawUrl, options) => {
     let url = await validatePublicUrl(rawUrl);
     let response;
     for (let redirects = 0; redirects <= 5; redirects++) {
+      const profile = sourceProfile(url.toString());
+      if (profile.isListing) throw new Error('Hãy mở một chương cụ thể trên ' + profile.name + ' rồi sao chép URL chương.');
       response = await net.fetch(url.toString(), {
         method: 'GET', redirect: 'manual', credentials: 'omit', signal: controller.signal,
-        headers: { 'User-Agent': 'TruyenAudioDesktop/1.5.1', 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'vi,en;q=0.8' }
+        headers: { 'User-Agent': 'TruyenAudioDesktop/1.5.2', 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'vi,en;q=0.8' }
       });
       if (![301,302,303,307,308].includes(response.status)) break;
       const location = response.headers.get('location');

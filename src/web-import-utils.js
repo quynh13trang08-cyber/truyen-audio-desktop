@@ -269,12 +269,41 @@ function isBlocked($) {
   return /^(just a moment|attention required|access denied|verify (that )?you are human|checking your browser|captcha|403 forbidden|429 too many requests)(?:\b|[.!…])/i.test(title)
     || $('#challenge-form,#cf-challenge-running,#cf-challenge-stage').length > 0;
 }
+function sourceProfile(rawUrl) {
+  const url = new URL(rawUrl);
+  const host = url.hostname.toLowerCase().replace(/^www\./,'');
+  const path = url.pathname.replace(/\/+$/,'');
+  if (host === 'dichtienghoa.net') return {
+    name: 'Dịch Tiếng Hoa', id: 'dth',
+    isListing: !path || /^\/truyen\/\d+$/.test(path)
+  };
+  if (host === 'sangtacviet.com') return {
+    name: 'Sáng Tác Việt', id: 'stv',
+    isListing: !path || /^\/truyen\/[^/]+\/\d+\/\d+$/.test(path)
+  };
+  return { name: host, id: 'generic', isListing: false };
+}
+function cleanDthResult(result, $) {
+  const heading = $('h1').first().text().replace(/\s+/g,' ').trim();
+  const content = result.content.split('\n\n')
+    .filter(line => !/^(?:cập nhật lại nội dung|(?:⬅\s*)?(?:chương trước|trước)|mục lục|(?:chương sau|sau)(?:\s*➡)?)$/iu.test(line.trim()))
+    .join('\n\n').trim();
+  if (content.length < 80) throw new Error('Không tìm thấy đủ nội dung chương trên Dịch Tiếng Hoa.');
+  return { ...result, title: /^chương\s+\d+/iu.test(heading) ? heading.slice(0,160) : result.title, content };
+}
 function extractWebsiteChapter(html, pageUrl, options = {}) {
   const $ = cheerio.load(html);
   if (isBlocked($)) throw new Error('Website yêu cầu xác minh hoặc chặn truy cập tự động. Hãy sử dụng nội dung bạn có quyền truy cập bằng cách dán văn bản.');
+  const profile = sourceProfile(pageUrl);
+  if (profile.isListing) throw new Error('Đây là trang chủ hoặc trang thông tin truyện của ' + profile.name + '. Hãy mở một chương và sao chép đường dẫn chương.');
   const mode = options.mode || 'auto';
   if (!['auto','strict','selector'].includes(mode)) throw new Error('Chế độ nhập website không hợp lệ.');
-  if (mode === 'strict') return { ...extractStrict(html,pageUrl), method: 'strict', methodLabel: 'Hai cụm điều hướng' };
+  const finish = result => profile.id === 'dth' ? cleanDthResult(result,$) : result;
+  if (mode === 'strict') return finish({ ...extractStrict(html,pageUrl), method: 'strict', methodLabel: 'Hai cụm điều hướng' });
+  if (mode === 'auto' && profile.id === 'dth') {
+    try { return finish({ ...extractStrict(html,pageUrl), method: 'strict', methodLabel: 'Dịch Tiếng Hoa · hai cụm điều hướng' }); }
+    catch { /* Fall back only to a recognized chapter container. */ }
+  }
   const title = titleFor($,pageUrl);
   if (mode === 'selector') {
     const selector = String(options.selector || '').trim();
@@ -287,7 +316,7 @@ function extractWebsiteChapter(html, pageUrl, options = {}) {
     if (isHidden($, nodes[0])) throw new Error('Vùng được chọn đang bị ẩn.');
     const result = cleanRegion($,nodes[0]);
     if (!goodRegion(result)) throw new Error('Vùng được chọn quá ngắn, quá lớn hoặc chứa quá nhiều liên kết.');
-    return { title, content: result.content, method: 'selector', methodLabel: 'CSS selector: ' + selector };
+    return finish({ title, content: result.content, method: 'selector', methodLabel: 'CSS selector: ' + selector });
   }
   const candidates = new Map();
   for (const selector of SELECTORS) {
@@ -306,13 +335,13 @@ function extractWebsiteChapter(html, pageUrl, options = {}) {
   if (best) {
     const alternatives = ranked.filter(x => x !== best && x.content !== best.content && !best.content.includes(x.content) && x.content.length >= best.content.length * 0.55);
     if (!alternatives.length) {
-      return { title, content: best.content, method: 'auto', methodLabel: 'Vùng nội dung: ' + best.selector };
+      return finish({ title, content: best.content, method: 'auto', methodLabel: (profile.id === 'generic' ? '' : profile.name + ' · ') + 'Vùng nội dung: ' + best.selector });
     }
   }
-  try { return { ...extractStrict(html,pageUrl), method: 'strict', methodLabel: 'Hai cụm điều hướng' }; }
+  try { return finish({ ...extractStrict(html,pageUrl), method: 'strict', methodLabel: 'Hai cụm điều hướng' }); }
   catch {
     throw new Error(best ? 'Có nhiều vùng nội dung khác nhau. Hãy chọn CSS selector của chương hoặc dán văn bản.' :
       'Không nhận diện được vùng chương. Hãy thử CSS selector (ví dụ #chapter-content) hoặc dán văn bản. App không lấy toàn trang.');
   }
 }
-module.exports = { extractWebsiteChapter, extractStrict, normalizeText };
+module.exports = { extractWebsiteChapter, extractStrict, normalizeText, sourceProfile };

@@ -1,4 +1,11 @@
-# Truyện Audio Desktop 1.5.1 – nhập website linh hoạt
+# Truyện Audio Desktop 1.5.2 – nguồn Dịch Tiếng Hoa và Sáng Tác Việt
+
+- Dịch Tiếng Hoa: đường dẫn chương dạng /truyen/<mã truyện>/<mã chương>; ưu tiên hai nhóm điều hướng trước/sau đã quan sát từ trang công khai, bỏ dòng điều khiển cập nhật nội dung, ưu tiên tiêu đề chương. Nếu không nhận diện được, thử vùng nội dung như 1.5.1.
+- Sáng Tác Việt: nhận diện domain, hướng dẫn dùng URL chương; vẫn dùng bộ trích xuất chung. Chưa xác minh được HTML của chương mẫu nên không có selector riêng đã xác thực.
+- Nhập thủ công ngay trong tab URL: dán văn bản đã sao chép hợp lệ, xem trước, sửa và giữ URL nguồn. Không tự vượt đăng nhập, paywall hoặc chống bot.
+- Từ chối link trang chủ/mục lục dạng đã nhận diện, thêm kiểm thử HTML giả lập. Chưa kiểm chứng trích xuất trực tiếp bằng EXE trên hai nguồn.
+
+## Truyện Audio Desktop 1.5.1 – nhập website linh hoạt
 
 - Tự động: ưu tiên các vùng nội dung chương thường gặp (#chapter-c, #chapter-content, .chapter-content, .reading-content...) rồi thử phương pháp hai cụm điều hướng. Không lấy toàn bộ trang khi không nhận diện được chương.
 - Chính xác: giữ nguyên cơ chế hai cụm điều hướng của 1.4.7.
@@ -55,7 +62,7 @@
 1. Giải nén thư mục `TruyenAudioDesktop` và đưa toàn bộ nội dung vào repository GitHub riêng (có thể để Private).
 2. Giữ thư mục ẩn `.github/workflows` và file `package.json` ở thư mục gốc.
 3. Mở tab **Actions** → workflow **Build Truyen Audio for Windows** → **Run workflow**, hoặc đẩy commit lên `main`/`master` để workflow tự chạy.
-4. Khi build thành công, tải artifact `Truyen-Audio-Windows-Installer`, giải nén và chạy `Truyen-Audio-Setup-1.5.1.exe`.
+4. Khi build thành công, tải artifact `Truyen-Audio-Windows-Installer`, giải nén và chạy `Truyen-Audio-Setup-1.5.2.exe`.
 5. Workflow cài các dependency trong `package.json`, kiểm tra cú pháp JavaScript rồi đóng gói NSIS.
 
 ## Chạy thử khi có Node.js

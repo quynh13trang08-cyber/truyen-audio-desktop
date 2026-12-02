@@ -1331,6 +1331,16 @@ function addStoriesFromTxt(title, content) {
 }
 
 let webRequestGeneration = 0;
+function updateWebSourceHint() {
+  let host = '', path = '';
+  try { const u = new URL($('storyUrl').value.trim()); host = u.hostname.toLowerCase().replace(/^www\./,''); path = u.pathname.replace(/\/+$/,''); } catch {}
+  $('webSourceHint').textContent = host === 'dichtienghoa.net'
+    ? (!path || /^\/truyen\/\d+$/.test(path) ? 'Dịch Tiếng Hoa: mở chương cụ thể, không dùng link trang chủ hoặc mục lục.' : 'Dịch Tiếng Hoa: ưu tiên hai cụm điều hướng, sau đó nhận diện vùng chương.')
+    : host === 'sangtacviet.com'
+      ? 'Sáng Tác Việt: dùng URL chương cụ thể. Nếu không lấy được, dán phần văn bản đã sao chép bên dưới.'
+      : 'Dán đường dẫn một chương truyện.';
+}
+
 function clearWebPreview() {
   webRequestGeneration++;
   const previousTitle = state.pendingUrl?.title;
@@ -1339,6 +1349,7 @@ function clearWebPreview() {
   $('webPreview').value = '';
   $('webPreviewInfo').textContent = '';
   $('webPreviewGroup').hidden = true;
+  updateWebSourceHint();
   if (currentSource() === 'url') {
     $('addStatus').textContent = 'Nhập đường dẫn rồi lấy nội dung để xem trước.';
   }
@@ -1485,10 +1496,27 @@ async function init() {
   $('duplicateChapterMode').addEventListener('change', refreshFileImportOptions);
 
   $('storyUrl').addEventListener('input', clearWebPreview);
+  updateWebSourceHint();
   $('webSelector').addEventListener('input', clearWebPreview);
   $('webImportMode').addEventListener('change', () => {
     $('webSelectorGroup').hidden = $('webImportMode').value !== 'selector';
     clearWebPreview();
+  });
+  $('webManualPaste').addEventListener('click', () => {
+    let url;
+    try {
+      url = new URL($('storyUrl').value.trim());
+      if (!['http:','https:'].includes(url.protocol) || url.username || url.password) throw new Error();
+      url.hash = '';
+    } catch { toast('Nhập địa chỉ HTTP/HTTPS chương hợp lệ trước.'); return; }
+    clearWebPreview();
+    const title = $('storyTitle').value.trim() || 'Chương truyện – ' + url.hostname;
+    if (!$('storyTitle').value.trim()) $('storyTitle').value = title;
+    state.pendingUrl = { title, sourceUrl: url.toString(), method: 'manual' };
+    $('webPreviewInfo').textContent = 'Nhập thủ công · ' + url.toString();
+    $('webPreviewGroup').hidden = false;
+    $('addStatus').textContent = 'Dán nội dung chương đã sao chép, kiểm tra và đặt tên trước khi lưu.';
+    $('webPreview').focus();
   });
   $('fetchUrl').addEventListener('click', async () => {
     const url = $('storyUrl').value.trim();
@@ -1530,6 +1558,7 @@ async function init() {
     } else {
       if (!state.pendingUrl) { toast('Hãy nhấn “Lấy nội dung” trước.'); return; }
       content = $('webPreview').value; title ||= state.pendingUrl.title; origin = 'url';
+      if (!content.trim()) { toast('Chưa có nội dung chương để lưu.'); return; }
     }
     addStory(title, content, origin, origin === 'url' ? state.pendingUrl?.sourceUrl : undefined);
   });
