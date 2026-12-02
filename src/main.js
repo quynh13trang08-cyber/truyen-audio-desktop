@@ -426,7 +426,7 @@ function isNonPublicAddress(address) {
   }
   // Permit globally routed unicast only, excluding documentation/transition
   // prefixes. IPv4-mapped IPv6, local and link-local are not permitted.
-  if (isIP(h) === 6) return !/^[23][0-9a-f]{0,3}:/.test(h) || /^2001:(?:db8|0|[0-9a-f]):/i.test(h) || /^2002:/i.test(h);
+  if (isIP(h) === 6) return !/^[23][0-9a-f]{3}:/.test(h) || /^2001:(?:db8|0|[0-9a-f]):/i.test(h) || /^2002:/i.test(h);
   return true;
 }
 async function validatePublicUrl(value) {

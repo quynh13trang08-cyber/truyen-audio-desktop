@@ -1333,12 +1333,13 @@ function addStoriesFromTxt(title, content) {
 let webRequestGeneration = 0;
 function clearWebPreview() {
   webRequestGeneration++;
+  const previousTitle = state.pendingUrl?.title;
   state.pendingUrl = null;
+  if (previousTitle && $('storyTitle').value === previousTitle) $('storyTitle').value = '';
   $('webPreview').value = '';
   $('webPreviewInfo').textContent = '';
   $('webPreviewGroup').hidden = true;
   if (currentSource() === 'url') {
-    $('storyTitle').value = '';
     $('addStatus').textContent = 'Nhập đường dẫn rồi lấy nội dung để xem trước.';
   }
 }
@@ -1348,6 +1349,7 @@ function currentSource() {
 }
 
 function setSource(source) {
+  if (currentSource() === 'url' && source !== 'url') clearWebPreview();
   document.querySelectorAll('.source-tab').forEach(button => button.classList.toggle('active', button.dataset.source === source));
   document.querySelectorAll('.source-pane').forEach(pane => pane.classList.toggle('active', pane.id === `source-${source}`));
   if ($('fileImportOptions')) refreshFileImportOptions();
@@ -1502,7 +1504,7 @@ async function init() {
       if (request !== webRequestGeneration) return;
       if (!result.content || result.content.length < 80) throw new Error('Không tìm thấy đủ văn bản có thể đọc trên trang này.');
       state.pendingUrl = result;
-      $('storyTitle').value = result.title;
+      if (!$('storyTitle').value.trim()) $('storyTitle').value = result.title;
       $('webPreview').value = result.content;
       $('webPreviewInfo').textContent = result.methodLabel + ' · ' + result.sourceUrl;
       $('webPreviewGroup').hidden = false;

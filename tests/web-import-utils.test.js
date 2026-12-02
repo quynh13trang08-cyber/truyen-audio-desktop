@@ -41,3 +41,8 @@ test('rejects ambiguous, generic, short and challenge pages', () => {
     '<title>Just a moment...</title><div id="chapter-c">'+p1+p2+'</div>'
   ]) assert.throws(() => extractWebsiteChapter(html,url));
 });
+
+test('ignores hidden chapter clones and inline-style hidden content', () => {
+  const html = '<div hidden><div class="chapter-content">'+p2+'</div></div><div id="chapter-c"><p>'+p1+'</p><div style="display: none">NOISE</div></div>';
+  assert.equal(extractWebsiteChapter(html,url).content,p1);
+});

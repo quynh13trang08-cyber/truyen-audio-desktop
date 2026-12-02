@@ -221,11 +221,19 @@ function normalizeText(value) {
     .replace(/[ \t\r\f]+/g,' ').replace(/ *\n */g,'\n')
     .split('\n').map(line => line.trim()).filter(Boolean).join('\n\n').trim();
 }
+function isHidden($, element) {
+  for (let node = element; node && node.name; node = node.parent) {
+    const el = $(node);
+    if (el.attr('hidden') !== undefined || el.attr('aria-hidden') === 'true' ||
+        /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(el.attr('style') || '')) return true;
+  }
+  return false;
+}
 function cleanRegion($, element) {
   // Work on a copy; other candidates remain unaffected.
   const region = $(element).clone();
   region.find('script,style,noscript,svg,iframe,header,footer,nav,aside,form,button,input,select,textarea,canvas,video,audio,source,figure,figcaption,template,[hidden],[aria-hidden="true"],h1,h2,h3,.chapter-title,.title-chapter,.book-title,.story-title').remove();
-  region.find('[id],[class]').each((_, node) => {
+  region.find('[id],[class],[style]').each((_, node) => {
     const marker = ($(node).attr('id') || '') + ' ' + ($(node).attr('class') || '');
     if (NOISE.test(marker) || /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test($(node).attr('style') || '')) $(node).remove();
   });
@@ -276,6 +284,7 @@ function extractWebsiteChapter(html, pageUrl, options = {}) {
     if (nodes.length !== 1 || ['html','body','head','main'].includes(String(nodes[0]?.name || '').toLowerCase()) || !nodes[0]?.name) {
       throw new Error('Selector phải chọn đúng một vùng chương cụ thể, không chọn toàn bộ trang.');
     }
+    if (isHidden($, nodes[0])) throw new Error('Vùng được chọn đang bị ẩn.');
     const result = cleanRegion($,nodes[0]);
     if (!goodRegion(result)) throw new Error('Vùng được chọn quá ngắn, quá lớn hoặc chứa quá nhiều liên kết.');
     return { title, content: result.content, method: 'selector', methodLabel: 'CSS selector: ' + selector };
@@ -285,7 +294,7 @@ function extractWebsiteChapter(html, pageUrl, options = {}) {
     const matches = $(selector).toArray();
     if (matches.length > 12) continue;
     for (const node of matches) {
-      if (candidates.has(node)) continue;
+      if (candidates.has(node) || isHidden($,node)) continue;
       const result = cleanRegion($,node);
       if (goodRegion(result, selector === '[itemprop="articleBody"]')) candidates.set(node,{ ...result, selector, node });
     }
