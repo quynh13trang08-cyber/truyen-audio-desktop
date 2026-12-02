@@ -7,7 +7,14 @@ const zlib = require('node:zlib');
 const cheerio = require('cheerio');
 const { sanitizeFileBaseName, formatStoryTxt, formatAllStoriesTxt } = require('./export-utils');
 
-let mainWindow;
+const { createLibraryStore, MAX_BYTES } = require('./library-store');
+const { createAudioCache } = require('./audio-cache');
+const { readBackupZip } = require('./backup-utils');
+
+let mainWindow, libraryStore, audioCache;
+function store() { return libraryStore ||= createLibraryStore(dataFile()); }
+function cache() { return audioCache ||= createAudioCache(path.join(app.getPath('userData'), 'tts-cache')); }
+
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -25,39 +32,42 @@ function createWindow() {
     }
   });
 
-  mainWindow.loadFile(path.join(__dirname, 'index.html'));
+  const win = mainWindow;
+  let closing = false, allowClose = false;
+  win.on('close', event => {
+    if (allowClose || win.webContents.isDestroyed()) return;
+    event.preventDefault();
+    if (closing) return;
+    closing = true;
+    const sender = win.webContents;
+    const done = async (success) => {
+      clearTimeout(timer);
+      ipcMain.removeListener('library:flush-result', listener);
+      if (win.isDestroyed()) return;
+      if (!success) {
+        const result = await dialog.showMessageBox(win, {
+          type: 'warning', buttons: ['Quay lại', 'Thoát không lưu'], defaultId: 0, cancelId: 0,
+          message: 'Chưa lưu được dữ liệu. Bạn có muốn quay lại để tránh mất thay đổi không?'
+        });
+        if (result.response !== 1) { closing = false; return; }
+      }
+      allowClose = true;
+      win.close();
+    };
+    const listener = (ipcEvent, success) => { if (ipcEvent.sender === sender) void done(success === true); };
+    ipcMain.on('library:flush-result', listener);
+    const timer = setTimeout(() => void done(false), 20000);
+    sender.send('library:flush-request');
+  });
+  win.loadFile(path.join(__dirname, 'index.html'));
 }
 
 function dataFile() {
   return path.join(app.getPath('userData'), 'library.json');
 }
 
-ipcMain.handle('library:load', async () => {
-  try {
-    const raw = await fs.readFile(dataFile(), 'utf8');
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : { library: [], settings: {} };
-  } catch {
-    return { library: [], settings: {} };
-  }
-});
-
-ipcMain.handle('library:save', async (_event, data) => {
-  if (!data || typeof data !== 'object' || !Array.isArray(data.library)) {
-    throw new Error('Dữ liệu thư viện không hợp lệ.');
-  }
-  // Giới hạn kích thước tránh ghi nhầm dữ liệu quá lớn vào hồ sơ ứng dụng.
-  const serialized = JSON.stringify(data);
-  if (serialized.length > 80 * 1024 * 1024) {
-    throw new Error('Thư viện quá lớn (giới hạn 80 MB).');
-  }
-  const file = dataFile();
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  const temp = `${file}.tmp`;
-  await fs.writeFile(temp, serialized, 'utf8');
-  await fs.rename(temp, file);
-  return true;
-});
+ipcMain.handle('library:load', () => store().load());
+ipcMain.handle('library:save', (_event, data) => store().save(data));
 
 ipcMain.handle('file:open-text', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
@@ -149,10 +159,7 @@ function makeZip(entries) {
 }
 
 ipcMain.handle('backup:export-zip', async () => {
-  const data = await (async () => {
-    try { return JSON.parse(await fs.readFile(dataFile(), 'utf8')); }
-    catch (error) { if (error.code === 'ENOENT') return { library: [], settings: {} }; throw error; }
-  })();
+  const data = await store().load();
   const result = await dialog.showSaveDialog(mainWindow, {
     title: 'Xuất bản sao lưu Truyện Audio',
     defaultPath: `TruyenAudio-Backup-${new Date().toISOString().slice(0, 10)}.zip`,
@@ -169,14 +176,27 @@ ipcMain.handle('backup:export-zip', async () => {
   return { canceled: false, filePath: result.filePath, stories: backup.library.length, bytes: zip.length };
 });
 
+ipcMain.handle('backup:restore-zip', async () => {
+  const selected = await dialog.showOpenDialog(mainWindow, {
+    title: 'Chọn bản sao lưu Truyện Audio Desktop', properties: ['openFile'],
+    filters: [{ name: 'Bản sao lưu ZIP', extensions: ['zip'] }]
+  });
+  if (selected.canceled || !selected.filePaths[0]) return { canceled: true };
+  const file = selected.filePaths[0];
+  if ((await fs.stat(file)).size > MAX_BYTES + 1024 * 1024) throw new Error('ZIP quá lớn.');
+  const data = readBackupZip(await fs.readFile(file));
+  const confirmation = await dialog.showMessageBox(mainWindow, {
+    type: 'warning', buttons: ['Hủy', 'Khôi phục'], defaultId: 0, cancelId: 0,
+    message: 'Thay thế thư viện hiện tại bằng bản sao lưu gồm ' + data.library.length + ' truyện?',
+    detail: 'Thư viện trước khi khôi phục được lưu thành library.json.bak.'
+  });
+  if (confirmation.response !== 1) return { canceled: true };
+  await store().save(data);
+  return { canceled: false, stories: data.library.length };
+});
+
 async function readLibraryForExport() {
-  let data;
-  try { data = JSON.parse(await fs.readFile(dataFile(), 'utf8')); }
-  catch (error) {
-    if (error.code === 'ENOENT') data = { library: [], settings: {} };
-    else throw error;
-  }
-  if (!data || !Array.isArray(data.library)) throw new Error('Dữ liệu thư viện không hợp lệ.');
+  const data = await store().load();
   return data.library.filter(story => story && typeof story.title === 'string' && typeof story.content === 'string');
 }
 
@@ -295,6 +315,7 @@ async function connectGoogleAccount(clientId, projectId) {
     });
     const tokenResponse = await net.fetch('https://oauth2.googleapis.com/token', {
       method: 'POST',
+      signal: AbortSignal.timeout(30000),
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ client_id: clientId, code, code_verifier: verifier, grant_type: 'authorization_code', redirect_uri: redirectUri }).toString()
     });
@@ -319,6 +340,7 @@ async function getGoogleAccessToken() {
   if (credentials.accessToken && credentials.expiresAt > Date.now() + 60000) return credentials.accessToken;
   const response = await net.fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
+    signal: AbortSignal.timeout(30000),
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ client_id: credentials.clientId, refresh_token: credentials.refreshToken, grant_type: 'refresh_token' }).toString()
   });
@@ -342,7 +364,8 @@ async function googleSynthesize({ text, engine, voice, rate }) {
     : /^vi-VN-(Standard|Wavenet|Neural2)-[A-D]$/.test(selectedVoice);
   if (!validVoice) throw new Error('Giọng đọc đã chọn không hợp lệ.');
   const cacheFile = ttsCacheFile(cleanText, engine, selectedVoice, rate);
-  try { return (await fs.readFile(cacheFile)).toString('base64'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const cached = await cache().read(cacheFile);
+  if (cached) return cached.toString('base64');
   const credentials = await readTtsCredentials();
   const accessToken = await getGoogleAccessToken();
   const body = {
@@ -353,6 +376,7 @@ async function googleSynthesize({ text, engine, voice, rate }) {
   if (engine === 'google-standard') body.audioConfig.speakingRate = Math.max(0.25, Math.min(4, Number(rate) || 1));
   const response = await net.fetch('https://texttospeech.googleapis.com/v1/text:synthesize', {
     method: 'POST',
+    signal: AbortSignal.timeout(30000),
     headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${accessToken}`, 'x-goog-user-project': credentials.projectId },
     body: JSON.stringify(body)
   });
@@ -363,8 +387,7 @@ async function googleSynthesize({ text, engine, voice, rate }) {
     throw new Error(message);
   }
   if (!payload.audioContent) throw new Error('Google không trả về dữ liệu âm thanh.');
-  await fs.mkdir(path.dirname(cacheFile), { recursive: true });
-  await fs.writeFile(cacheFile, Buffer.from(payload.audioContent, 'base64'));
+  await cache().write(cacheFile, Buffer.from(payload.audioContent, 'base64')).catch(error => console.warn('Audio cache:', error.message));
   return payload.audioContent;
 }
 
@@ -648,8 +671,18 @@ ipcMain.handle('web:import', async (_event, rawUrl) => {
   }
 });
 
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) app.quit();
+else app.on('second-instance', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  }
+});
 app.whenReady().then(() => {
+  if (!gotLock) return;
   createWindow();
+  cache().trim().catch(error => console.warn('Audio cache:', error.message));
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

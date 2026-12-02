@@ -35,16 +35,40 @@ function activeStory() {
   return state.library.find(item => item.id === state.activeId) || null;
 }
 
-function persistNow() {
-  clearTimeout(state.saveTimer);
-  return window.audioAPI.saveLibrary({ library: state.library, settings: state.settings })
-    .catch(error => toast(`Không lưu được dữ liệu: ${error.message}`));
+let libraryReady = false, restoring = false, saveInFlight = Promise.resolve(true);
+let progressTimer = null;
+async function flushLibrary() {
+  if (!libraryReady || restoring) throw new Error('Thư viện chưa sẵn sàng để lưu.');
+  clearTimeout(state.saveTimer); state.saveTimer = null;
+  clearTimeout(progressTimer); progressTimer = null;
+  if (activeStory()) activeStory().progress = state.position;
+  const previous = saveInFlight;
+  const operation = previous.catch(() => {}).then(() =>
+    window.audioAPI.saveLibrary({ library: state.library, settings: state.settings }));
+  saveInFlight = operation;
+  return operation;
 }
-
+function persistNow() {
+  if (!libraryReady || restoring) return Promise.resolve(false);
+  return flushLibrary().catch(error => { toast('Không lưu được dữ liệu: ' + error.message); return false; });
+}
 function scheduleSave() {
+  if (!libraryReady || restoring) return;
   clearTimeout(state.saveTimer);
   state.saveTimer = setTimeout(() => { persistNow(); }, 900);
 }
+function scheduleProgressSave() {
+  if (!libraryReady || restoring || progressTimer) return;
+  progressTimer = setTimeout(() => { progressTimer = null; persistNow(); }, 15000);
+}
+window.audioAPI.onFlushRequest(async () => {
+  try {
+    if (!libraryReady) { window.audioAPI.flushResult(true); return; }
+    stopSpeech(false);
+    await flushLibrary();
+    window.audioAPI.flushResult(true);
+  } catch { window.audioAPI.flushResult(false); }
+});
 
 function showView(view) {
   if (!viewTitles[view]) return;
@@ -64,11 +88,19 @@ function applyTheme() {
   $('themeToggle').textContent = state.settings.theme === 'dark' ? '☼ Giao diện' : '☾ Giao diện';
 }
 
+const storyWordCounts = new WeakMap();
+function storyWordCount(story) {
+  const known = storyWordCounts.get(story);
+  if (known && known.content === story.content) return known.count;
+  const count = wordCount(story.content);
+  storyWordCounts.set(story, { content: story.content, count });
+  return count;
+}
 function renderLibrary() {
   const query = $('searchInput').value.trim().toLocaleLowerCase('vi');
   const filtered = state.library.filter(item => item.title.toLocaleLowerCase('vi').includes(query));
   $('statStories').textContent = state.library.length;
-  $('statWords').textContent = state.library.reduce((sum, item) => sum + wordCount(item.content), 0).toLocaleString('vi-VN');
+  $('statWords').textContent = state.library.reduce((sum, item) => sum + storyWordCount(item), 0).toLocaleString('vi-VN');
   if ($('appendTargetStory')) refreshAppendTargetOptions();
   $('statProgress').textContent = state.library.filter(item => (item.progress || 0) > 0).length;
   const grid = $('storyGrid');
@@ -88,7 +120,7 @@ function renderLibrary() {
     const icon = document.createElement('div'); icon.className = 'story-icon'; icon.textContent = '♫';
     const title = document.createElement('h3'); title.textContent = item.title;
     const meta = document.createElement('div'); meta.className = 'story-meta';
-    meta.textContent = `${wordCount(item.content).toLocaleString('vi-VN')} từ · ${new Date(item.createdAt).toLocaleDateString('vi-VN')}`;
+    meta.textContent = `${storyWordCount(item).toLocaleString('vi-VN')} từ · ${new Date(item.createdAt).toLocaleDateString('vi-VN')}`;
     const progress = document.createElement('div'); progress.className = 'story-progress';
     const fill = document.createElement('span');
     const percent = item.content.length ? Math.min(100, Math.round((item.progress || 0) / item.content.length * 100)) : 0;
@@ -108,10 +140,12 @@ function renderLibrary() {
 
 function splitIntoChunks(text, maxLength = 230, chapterBoundaries = []) {
   const chunks = [];
-  let start = 0;
+  let start = 0, boundaryIndex = 0;
   while (start < text.length) {
     let end = Math.min(start + maxLength, text.length);
-    const nextBoundary = chapterBoundaries.find(boundary => boundary > start && boundary < end);
+    while (boundaryIndex < chapterBoundaries.length && chapterBoundaries[boundaryIndex] <= start) boundaryIndex++;
+    const boundary = chapterBoundaries[boundaryIndex];
+    const nextBoundary = boundary < end ? boundary : undefined;
     if (nextBoundary !== undefined) end = nextBoundary;
     if (end < text.length && nextBoundary === undefined) {
       const windowText = text.slice(start, end);
@@ -703,7 +737,7 @@ function updateProgress() {
   const chapterTitle = state.chapters[chapterIndex]?.title || '';
   $('miniSub').textContent = `${Math.round(state.position / total * 100)}% · ${chapterTitle} · ${state.isPlaying ? 'Đang phát' : 'Tạm dừng'}`;
   updateActiveParagraph();
-  scheduleSave();
+  scheduleProgressSave();
 }
 
 function renderChapters() {
@@ -878,6 +912,7 @@ function speakFrom(globalPosition) {
     toast('Windows chưa cung cấp giọng đọc. Hãy kiểm tra cài đặt giọng nói hoặc chọn Google.');
     return;
   }
+  state.utterance = null;
   synth.cancel();
   state.cloudSession++;
   state.cloudActive = false;
@@ -892,6 +927,7 @@ function speakFrom(globalPosition) {
 async function speakCloudFrom(globalPosition) {
   const story = activeStory();
   if (!story) return;
+  state.utterance = null;
   synth.cancel();
   state.cloudAudio.pause(); state.cloudAudio.removeAttribute('src'); state.cloudAudio.load();
   state.chunks = splitIntoChunks(story.content, 1000, chapterBoundaries());
@@ -974,8 +1010,9 @@ function speakCurrentChunk() {
   const voice = selectedVoice();
   if (voice) { utterance.voice = voice; utterance.lang = voice.lang || 'vi-VN'; }
   state.utterance = utterance;
-  utterance.onstart = () => setPlaying(true);
+  utterance.onstart = () => { if (state.utterance === utterance) setPlaying(true); };
   utterance.onboundary = event => {
+    if (state.utterance !== utterance) return;
     if (typeof event.charIndex === 'number') {
       state.position = Math.min(story.content.length, chunk.start + localOffset + event.charIndex);
       if (!state.isSeeking) updateProgress();
@@ -996,6 +1033,7 @@ function speakCurrentChunk() {
     } else { setPlaying(false); toast('Đã đọc hết truyện.'); }
   };
   utterance.onerror = event => {
+    if (state.utterance !== utterance) return;
     if (event.error !== 'canceled' && event.error !== 'interrupted') {
       setPlaying(false); toast(`Bộ đọc gặp lỗi: ${event.error || 'không xác định'}`);
     }
@@ -1007,12 +1045,13 @@ function speakCurrentChunk() {
 function stopSpeech(save = true) {
   clearChapterTimer();
   state.awaitingQueue = false;
+  state.utterance = null;
   if (synth) synth.cancel();
   state.cloudSession++; state.cloudActive = false; state.cloudPending = false; state.cloudSegment = null;
   if (state.cloudAudio) { state.cloudAudio.pause(); state.cloudAudio.removeAttribute('src'); state.cloudAudio.load(); }
   state.utterance = null;
   setPlaying(false);
-  if (save && activeStory()) updateProgress();
+  if (save && activeStory()) { updateProgress(); scheduleSave(); }
 }
 
 function togglePlayback() {
@@ -1313,7 +1352,12 @@ async function init() {
     const saved = await window.audioAPI.loadLibrary();
     if (Array.isArray(saved.library)) state.library = saved.library.filter(item => item && typeof item.content === 'string' && typeof item.title === 'string');
     if (saved.settings && typeof saved.settings === 'object') state.settings = { ...state.settings, ...saved.settings };
-  } catch (error) { toast(`Không tải được thư viện: ${error.message}`); }
+    libraryReady = true;
+    if (saved.recovered) alert('Đã phục hồi thư viện từ bản dự phòng. Bản dữ liệu bị lỗi sẽ được giữ riêng khi lưu.');
+  } catch (error) {
+    alert('Không tải được thư viện: ' + error.message + '\nỨng dụng không lưu đè dữ liệu. Hãy sao lưu thư mục dữ liệu trước khi sửa lỗi.');
+    return;
+  }
   state.settings.rate = Math.min(2.5, Math.max(0.6, Number(state.settings.rate) || 1));
   if (!Array.isArray(state.settings.replacementRules)) state.settings.replacementRules = [];
   state.playQueue = PlayerUtils.normalizeQueue(state.settings.playQueue, state.library);
@@ -1361,6 +1405,18 @@ async function init() {
     renderReplacementRules(); scheduleSave();
   });
   $('applyRulesCurrentStory').addEventListener('click', applyRulesToCurrentStory);
+  $('restoreBackup').addEventListener('click', async () => {
+    if (restoring) return;
+    stopSpeech(false);
+    $('restoreBackup').disabled = true;
+    try {
+      await flushLibrary();
+      restoring = true;
+      const result = await window.audioAPI.restoreBackupZip();
+      if (!result.canceled) { location.reload(); return; }
+    } catch (error) { toast(error.message); $('backupStatus').textContent = error.message; }
+    finally { restoring = false; $('restoreBackup').disabled = false; }
+  });
   $('exportSelected').addEventListener('click', async () => {
     const wantZip = $('exportZipOption').checked;
     const wantTxt = $('exportTxtOption').checked;
@@ -1370,7 +1426,7 @@ async function init() {
     const completed = [];
     const canceled = [];
     try {
-      await window.audioAPI.saveLibrary({ library: state.library, settings: state.settings });
+      await flushLibrary();
       if (wantZip) {
         $('backupStatus').textContent = 'Chọn nơi lưu file ZIP...';
         const zipResult = await window.audioAPI.exportBackupZip();
@@ -1524,11 +1580,7 @@ async function init() {
     toast('Đã xóa thư viện.');
   });
 
-  window.addEventListener('beforeunload', () => {
-    if (activeStory()) activeStory().progress = state.position;
-    try { window.audioAPI.saveLibrary({ library: state.library, settings: state.settings }); } catch {}
-    if (synth) synth.cancel();
-  });
+  window.addEventListener('beforeunload', () => { if (synth) synth.cancel(); });
   document.addEventListener('keydown', event => {
     if (event.code === 'Space' && !['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(document.activeElement.tagName)) {
       event.preventDefault(); togglePlayback();

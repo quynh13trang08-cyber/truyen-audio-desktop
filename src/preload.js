@@ -2,6 +2,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('audioAPI', {
   loadLibrary: () => ipcRenderer.invoke('library:load'),
+  onFlushRequest: callback => { ipcRenderer.on('library:flush-request', () => callback()); },
+  flushResult: success => ipcRenderer.send('library:flush-result', success === true),
+  restoreBackupZip: () => ipcRenderer.invoke('backup:restore-zip'),
   saveLibrary: data => ipcRenderer.invoke('library:save', data),
   openTextFile: () => ipcRenderer.invoke('file:open-text'),
   importWebsite: url => ipcRenderer.invoke('web:import', url),

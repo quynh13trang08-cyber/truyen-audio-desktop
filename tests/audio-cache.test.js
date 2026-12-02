@@ -1,0 +1,20 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { createAudioCache } = require('../src/audio-cache');
+test('audio cache prunes oldest files and retains unrelated files', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'truyen-cache-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const cache = createAudioCache(dir, 10);
+  const first = path.join(dir, 'a'.repeat(64) + '.mp3'), second = path.join(dir, 'b'.repeat(64) + '.mp3');
+  await cache.write(first, Buffer.from('123456'));
+  const old = new Date(0); await fs.utimes(first, old, old);
+  await fs.writeFile(path.join(dir, 'notes.txt'), 'keep');
+  await cache.write(second, Buffer.from('abcdef'));
+  assert.equal(await cache.read(first), null);
+  assert.equal((await cache.read(second)).toString(), 'abcdef');
+  assert.equal(await fs.readFile(path.join(dir, 'notes.txt'), 'utf8'), 'keep');
+});

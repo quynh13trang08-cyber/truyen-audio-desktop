@@ -1,14 +1,15 @@
 {
   "name": "truyen-audio-desktop",
-  "version": "1.4.7",
+  "version": "1.5.0",
   "description": "Ung dung nghe truyen Windows voi Google Cloud Text-to-Speech",
   "main": "src/main.js",
   "author": "Truyen Audio",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "dist:win": "electron-builder --win nsis",
-    "test": "node --test"
+    "dist:win": "electron-builder --win nsis portable",
+    "test": "node --test",
+    "predist:win": "npm test"
   },
   "dependencies": {
     "cheerio": "^1.0.0"
@@ -30,16 +31,20 @@
     "asar": true,
     "win": {
       "target": [
-        "nsis"
-      ],
-      "artifactName": "Truyen-Audio-Setup-${version}.${ext}"
+        "nsis",
+        "portable"
+      ]
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Truyen Audio"
+      "shortcutName": "Truyen Audio",
+      "artifactName": "Truyen-Audio-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Truyen-Audio-Portable-${version}.${ext}"
     }
   }
 }
