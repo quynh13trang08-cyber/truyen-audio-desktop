@@ -13,7 +13,7 @@ const state = {
 
 const offline = createOfflinePlayer(window.audioAPI);
 const isOfflineAI = () => state.settings.engine === 'piper';
-const chunkSize = () => isOfflineAI() ? 165 : (state.settings.engine === 'windows' ? 230 : 1000);
+const chunkSize = () => state.settings.engine === 'windows' ? 230 : 1000;
 let preview=null;
 function displayMemory(info) {
   const label=$('offlineMemory');
@@ -40,7 +40,7 @@ function stopPreview() {
   audio.onended=audio.onerror=null;
   audio.pause();audio.removeAttribute('src');audio.load();
   offline.clear();
-  $('tryOffline').textContent='Nghe thử và đo tốc độ';
+  $('tryOffline').textContent='Nghe thử 3 câu';
   if ($('offlineReport').textContent.startsWith('Đang tạo')) $('offlineReport').textContent='Đã dừng nghe thử.';
 }
 async function tryOffline() {
@@ -51,7 +51,7 @@ async function tryOffline() {
   const label=$('offlineReport');
   label.textContent='Đang tạo giọng trên máy…';
   try {
-    const result=await window.audioAPI.offlineRead('Xin chào, đây là giọng đọc tiếng Việt trên máy của bạn. Ngoài hiên, làn gió khẽ lay cành trúc. Một ngày mới bắt đầu.');
+    const result=await window.audioAPI.offlineRead('Xin chào, đây là giọng đọc tiếng Việt trên máy của bạn. Ngoài hiên, làn gió khẽ lay cành trúc. Một ngày mới bắt đầu.',state.settings.offlineVoice);
     if (preview!==audio) return;
     displayMemory(result);
     const elapsed=result.elapsedMs/1000;
@@ -903,8 +903,8 @@ function populateVoiceSelects() {
   let options = [];
   let selected = '';
   if (engine === 'piper') {
-    options=[['piper-vi','Tiếng Việt · Piper']];
-    selected='piper-vi';
+    options=VietnameseVoices.choices.map(v=>[v.key,v.name]);
+    selected=VietnameseVoices.pick(state.settings.offlineVoice).key;
   } else if (engine === 'google-standard') {
     options = googleStandardVoices;
     selected = state.settings.googleVoice || 'vi-VN-Standard-A';
@@ -924,7 +924,7 @@ function populateVoiceSelects() {
     auto.value = '';
     auto.textContent = engine === 'windows' ? 'Tự động chọn giọng phù hợp' : 'Tự động chọn giọng mặc định';
     if (engine !== 'piper') select.append(auto);
-    select.disabled=engine==='piper';
+    select.disabled=false;
     options.forEach(([value, label]) => {
       const option = document.createElement('option'); option.value = value; option.textContent = label; select.append(option);
     });
@@ -1017,14 +1017,104 @@ async function speakCloudFrom(globalPosition) {
   synth.cancel();
   state.cloudAudio.pause(); state.cloudAudio.removeAttribute('src'); state.cloudAudio.load();
   offline.clear();
-  state.chunks = splitIntoChunks(story.content, chunkSize(), chapterBoundaries());
+  state.chunks = isOfflineAI() ? offlineChunks(story.content,chapterBoundaries())
+    : splitIntoChunks(story.content,chunkSize(),chapterBoundaries());
   state.position = Math.max(0, Math.min(globalPosition, story.content.length));
   if (state.position >= story.content.length) state.position = 0;
   state.chunkIndex = state.chunks.findIndex(chunk => chunk.start + chunk.text.length > state.position);
   if (state.chunkIndex < 0) state.chunkIndex = 0;
   state.cloudActive = true; state.cloudPending = true;
   const session = ++state.cloudSession;
+  if(isOfflineAI())return speakOfflineChunk(session);
   await speakCloudCurrentChunk(session);
+}
+
+async function speakOfflineChunk(session,attempt=0) {
+  const index=state.chunkIndex, story=activeStory();
+  const valid=()=>session===state.cloudSession && index===state.chunkIndex && story===activeStory();
+  if(!valid() || !story)return;
+  const chunk=state.chunks[index];
+  if(!chunk){
+    state.cloudActive=state.cloudPending=false;
+    setPlaying(false);
+    offlineStatus('Đoạn này không có chữ để đọc.');
+    return;
+  }
+  const from=Math.max(chunk.start,state.position);
+  const end=chunk.start+chunk.text.length;
+  const text=voiceText(chunk.text.slice(from-chunk.start));
+  const profile=state.settings.offlineVoice;
+  state.cloudActive=state.cloudPending=true;
+  state.cloudSegment=null;
+  setPlaying(true);
+  function done(){
+    if(!valid())return;
+    state.cloudPending=false;
+    state.cloudSegment=null;
+    state.position=end;
+    state.chunkIndex++;
+    updateProgress();
+    if(state.chunkIndex<state.chunks.length) {
+      if(isChapterBoundary())offlineStatus('');
+      continueAfterChunk(()=>speakOfflineChunk(session));
+      return;
+    }
+    offlineStatus('');
+    state.cloudActive=false;
+    if(state.sleepTimerEndChapter){
+      clearSleepTimer();
+      $('sleepTimerStatus').textContent='Hẹn giờ đã kết thúc.';
+      setPlaying(false);
+    } else if(state.playQueue.length){
+      state.awaitingQueue=true;
+      state.chapterTimer=setTimeout(()=>{
+        state.chapterTimer=null;state.awaitingQueue=false;
+        if(session===state.cloudSession && state.isPlaying && !startNextQueuedChapter())setPlaying(false);
+      },1500);
+    } else {
+      setPlaying(false);
+      toast('Đã đọc hết truyện.');
+    }
+  }
+  function failed(error){
+    if(!valid())return;
+    offline.clear();
+    if(!attempt && state.isPlaying){
+      offlineStatus('Đang thử lại câu hiện tại…');
+      return speakOfflineChunk(session,1);
+    }
+    state.cloudPending=state.cloudActive=false;
+    setPlaying(false);
+    offlineStatus('Dừng tại đoạn '+(index+1)+'. '+error.message+' Bấm Phát để thử lại.');
+  }
+  if(!text) {queueMicrotask(done);return;}
+  if(!attempt)offlineStatus('Đang chuẩn bị đoạn '+(index+1)+'…');
+  try{
+    const result=await offline.load(session,index,text,profile);
+    if(!valid())return;
+    const audio=state.cloudAudio=new Audio();
+    state.cloudSegment={start:from,length:end-from};
+    state.cloudPending=false;
+    const playing=()=>valid() && state.isPlaying;
+    const ready=offline.playClip(audio,result,Number(state.settings.rate)||1,{
+      playing,ended:done,failed,
+      progress:ratio=>{
+        if(!valid() || state.isSeeking)return;
+        // Reserve the exact boundary for the completion event.
+        state.position=Math.min(end-1,from+Math.floor((end-from)*ratio));
+        updateProgress();
+      }
+    });
+    const low=result.freeMiB<384;
+    const ahead=state.chunks[index+1];
+    if(!low && ahead && !isChapterBoundary(ahead.start)){
+      const value=voiceText(ahead.text);
+      if(value)offline.preload(session,index+1,value,profile);
+    }
+    await ready;
+    if(!playing() || state.cloudAudio!==audio || audio.paused)return;
+    offlineStatus((low?'RAM thấp · ':'')+VietnameseVoices.pick(profile).name+' · Đoạn '+(index+1)+'/'+state.chunks.length);
+  } catch(e){failed(e);}
 }
 
 async function speakCloudCurrentChunk(session) {
@@ -1036,7 +1126,7 @@ async function speakCloudCurrentChunk(session) {
   const chunk = state.chunks[state.chunkIndex];
   const localOffset = Math.max(0, state.position - chunk.start);
   const text = chunk.text.slice(localOffset).trimStart();
-  if (!text || (isOfflineAI() && !/[\p{L}\p{N}]/u.test(text))) {
+  if (!text) {
     state.position=chunk.start+chunk.text.length; state.chunkIndex++;
     if (state.chunkIndex<state.chunks.length) return continueAfterChunk(()=>speakCloudCurrentChunk(session));
     state.cloudActive=state.cloudPending=false;setPlaying(false);updateProgress();offlineStatus('');return;
@@ -1046,17 +1136,13 @@ async function speakCloudCurrentChunk(session) {
   try {
     const engine = state.settings.engine;
     const voice = state.settings.googleVoice || (engine === 'google-ai' ? 'vi-VN-Chirp3-HD-Aoede' : 'vi-VN-Standard-A');
-    const local=engine==='piper';
-    if (local) offlineStatus('AI Việt đang chuẩn bị đoạn đọc…');
-    const result = local
-      ? await offline.load(session,state.chunkIndex,text)
-      : await window.audioAPI.synthesizeSpeech({ text, engine, voice, rate: Number(state.settings.rate) || 1 });
+    const result = await window.audioAPI.synthesizeSpeech({ text, engine, voice, rate: Number(state.settings.rate) || 1 });
     if (session !== state.cloudSession) return;
     state.cloudPending = false;
     const audio = state.cloudAudio;
     audio.pause();
-    audio.src = local ? offline.source(result) : `data:audio/mpeg;base64,${result.audioContent}`;
-    audio.playbackRate = local || engine === 'google-ai' ? (Number(state.settings.rate) || 1) : 1;
+    audio.src = `data:audio/mpeg;base64,${result.audioContent}`;
+    audio.playbackRate = engine === 'google-ai' ? (Number(state.settings.rate) || 1) : 1;
     state.cloudSegment = { start: chunk.start + localOffset, length: text.length };
     audio.ontimeupdate = () => {
       if (session !== state.cloudSession || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
@@ -1068,7 +1154,6 @@ async function speakCloudCurrentChunk(session) {
       state.position = Math.min(story.content.length, chunk.start + chunk.text.length);
       state.chunkIndex++;
       updateProgress();
-      if (local) {offline.detach();offlineStatus('');}
       if (state.chunkIndex < state.chunks.length) continueAfterChunk(() => speakCloudCurrentChunk(session));
       else if (state.sleepTimerEndChapter) {
         clearSleepTimer(); $('sleepTimerStatus').textContent = 'Hẹn giờ đã kết thúc.'; state.cloudActive = false; setPlaying(false); updateProgress(); toast('Đã dừng theo hẹn giờ hết chương.');
@@ -1081,26 +1166,15 @@ async function speakCloudCurrentChunk(session) {
     audio.onerror = () => {
       if (session !== state.cloudSession) return;
       state.cloudActive = false; setPlaying(false);
-      offline.clear(); offlineStatus('');
-      toast(local?'Không phát được giọng AI Việt. Hãy thử giọng Windows.':'Không phát được âm thanh Google trả về.');
+      toast('Không phát được âm thanh Google trả về.');
     };
     await audio.play();
     if (session !== state.cloudSession || audio.paused) return;
     setPlaying(true);
-    if (local) {
-      const ahead=state.chunks[state.chunkIndex+1];
-      const low=result.freeMiB<384;
-      offlineStatus(low?'RAM thấp · Đọc từng đoạn, không tạo trước.':'AI Việt · Đọc trên máy');
-      if (!low && ahead && !isChapterBoundary(ahead.start)) {
-        const value=ahead.text.trimStart();
-        if (/[\p{L}\p{N}]/u.test(value)) offline.preload(session,state.chunkIndex+1,value);
-      }
-    }
   } catch (error) {
     if (session !== state.cloudSession) return;
     state.cloudPending = false; state.cloudActive = false; setPlaying(false);
-    if (isOfflineAI()) {offline.clear();offlineStatus('AI Việt đã dừng. '+error.message);}
-    toast(error.message || (isOfflineAI()?'Không tạo được giọng AI Việt.':'Không thể kết nối Google Text-to-Speech.'));
+    toast(error.message || 'Không thể kết nối Google Text-to-Speech.');
   }
 }
 
@@ -1505,6 +1579,12 @@ async function init() {
     alert('Không tải được thư viện: ' + error.message + '\nỨng dụng không lưu đè dữ liệu. Hãy sao lưu thư mục dữ liệu trước khi sửa lỗi.');
     return;
   }
+  // Adopt the new voice once on upgrade, then respect later engine choices.
+  if(!state.settings.offlineVoice){
+    const status=await window.audioAPI.offlineStatus().catch(()=>null);
+    if(status?.installed)state.settings.engine='piper';
+  }
+  state.settings.offlineVoice=VietnameseVoices.pick(state.settings.offlineVoice).key;
   state.settings.rate = Math.min(2.5, Math.max(0.6, Number(state.settings.rate) || 1));
   if (!Array.isArray(state.settings.replacementRules)) state.settings.replacementRules = [];
   state.playQueue = PlayerUtils.normalizeQueue(state.settings.playQueue, state.library);
@@ -1718,8 +1798,9 @@ async function init() {
   $('rateSlider').value = String(state.settings.rate);
   $('rateValue').textContent = `${Number(state.settings.rate).toFixed(1)}×`;
   const changeVoice = value => {
-    if (isOfflineAI()) return;
-    if (state.settings.engine === 'windows') state.settings.voiceURI = value;
+    stopPreview();
+    if (isOfflineAI()) state.settings.offlineVoice=VietnameseVoices.pick(value).key;
+    else if (state.settings.engine === 'windows') state.settings.voiceURI = value;
     else state.settings.googleVoice = value || (state.settings.engine === 'google-ai' ? 'vi-VN-Chirp3-HD-Aoede' : 'vi-VN-Standard-A');
     $('voiceSelect').value = value; $('settingsVoice').value = value; scheduleSave();
     if (state.isPlaying) speakFrom(state.position);

@@ -1,20 +1,24 @@
-Truyện Audio Desktop • Giọng ngoại tuyến tiếng Việt
-Piper vi_VN-vais1000-medium, 1 giọng, 22.050 Hz
-Huấn luyện và công bố bởi dự án Piper (Michael Hansen và cộng sự).
-Dữ liệu VAIS-1000 Vietnamese Speech Synthesis Corpus, CC BY 4.0.
-https://creativecommons.org/licenses/by/4.0/
-https://huggingface.co/rhasspy/piper-voices/blob/main/vi/vi_VN/vais1000/medium/MODEL_CARD
-Mô hình được nhóm sherpa-onnx chuyển đổi và lượng tử hóa INT8.
-Bản phân phối đổi tên model.onnx và dùng từ điển cùng bộ chuẩn hóa tiếng Việt thay cho eSpeak.
+Truyện Audio Desktop • Giọng nữ tiếng Việt ngoại tuyến
+Cake by VPBank, Piper v3 • 22.050 Hz, giấy phép MIT
+https://huggingface.co/CakeByVPBank/piper-pgl-v4-vi_VN-version39_epoch39
+8ea50134bea762f6a1faac671e1a33c41871289c
+vi_VN-csa-voice-piper-v3-medium.onnx và cấu hình đi kèm
+Mô hình được bổ sung siêu dữ liệu sherpa-onnx và lượng tử hóa INT8 khi đóng gói.
+Giao diện cung cấp Ngọc Lan, Minh Anh, Thu Hà và Yến Nhi.
+Cảm ơn Michael Hansen và dự án Piper TTS https://github.com/rhasspy/piper
+https://huggingface.co/rhasspy/piper-voices
+https://github.com/OHF-Voice/piper1-gpl (huấn luyện)
+Từ điển tiếng Việt và quy tắc chuẩn hóa của sherpa-onnx
 https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models
-vits-piper-vi_VN-vais1000-medium-int8.tar.bz2, lexicon-vi.txt, vietnamese-tn.tar.bz2
+lexicon-vi.txt, vietnamese-tn.tar.bz2
 sherpa-onnx 2.0.4, Copyright the sherpa-onnx authors, Apache License 2.0
 https://github.com/k2-fsa/sherpa-onnx
 ONNX Runtime, Copyright (c) Microsoft Corporation. MIT License.
 https://github.com/microsoft/onnxruntime/blob/main/LICENSE
 MIT License
 
-Copyright (c) Microsoft Corporation
+Piper v3 Vietnamese model, Copyright (c) Cake by VPBank
+ONNX Runtime, Copyright (c) Microsoft Corporation
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

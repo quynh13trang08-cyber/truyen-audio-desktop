@@ -9,7 +9,7 @@ const mode=process.argv.includes('--source')?'source':'package';
 try {
   const r=spawnSync(exe,[path.join(__dirname,'smoke-app.cjs'),data,mode],{
     env:{...process.env,TA_VOICE_QA:'1'},
-    encoding:'utf8',timeout:110000,windowsHide:true
+    encoding:'utf8',timeout:145000,windowsHide:true
   });
   const info=path.join(data,'qa-result.json');
   if (!fs.existsSync(info) || r.status!==0) {

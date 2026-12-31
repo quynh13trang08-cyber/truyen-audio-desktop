@@ -61,3 +61,53 @@ test('one buffered segment, never reused across positions or sessions',async()=>
   p.preload(1,4,'Hôm nay');assert.equal(await p.load(2,4,'Hôm nay'),3);
   p.preload(2,5,'Ngày mai');p.clear();assert.equal(await p.load(2,5,'Ngày mai'),5);
 });
+const {offlineChunks,voiceText}=require('../src/offline-player');
+const profiles=require('../src/voice-options');
+test('only female speaker IDs can reach the voice worker',async t=>{
+  const {service,kids,calls,finish}=harness(t);
+  for(const requested of [2,'2',null,'piper-vi','lan-bright','lan','ha','anh','nhi']){
+    const p=service.speak('Đọc truyện',requested);
+    const key=calls.at(-1).profile;
+    assert.ok([0,1,3,4].includes(profiles.pick(key).sid));
+    assert.equal(key,profiles.pick(requested).key);
+    if(!profiles.choices.some(c=>c.key===requested))assert.equal(key,'lan-bright');
+    finish(); await p;
+  }
+  assert.equal(kids.length,1);
+});
+test('punctuation, dialogue, separators, trailing whitespace and chapter positions',()=>{
+  const sample='Chương 1\n“Em về rồi à?” Trăng lên.\n***\nMưa... Còn 12.000 đồng.\n\nChương 2\nMột ngày mới.';
+  const at=sample.indexOf('Chương 2');
+  const clips=offlineChunks(sample,[at]);
+  assert.equal(clips.map(x=>x.text).join(''),sample);
+  assert.equal(clips.length,7);
+  assert.equal(clips[5].start,at);
+  assert.equal(voiceText(clips[3].text),'Mưa.');
+  assert.ok(clips.every(c=>voiceText(c.text)));
+  assert.equal(voiceText('***…!!!\n'),'');
+  assert.equal(normalizedText('“Ngày… mới”'), 'Ngày mới');
+  const huge='Một cơn mưa, '.repeat(1000);
+  const parts=offlineChunks(huge);
+  assert.equal(parts.map(x=>x.text).join(''),huge);
+  assert.ok(parts.every(x=>voiceText(x.text).length<=136));
+});
+test('a prefetched clip cannot leak across selected voices',async()=>{
+  const player=createOfflinePlayer({offlineRead:async(text,key)=>key});
+  player.preload(1,3,'Đêm về.','ha');
+  assert.equal(await player.load(1,3,'Đêm về.','lan'),'lan');
+});
+test('missing end events recover and a delayed duplicate cannot advance twice',async t=>{
+  const player=createOfflinePlayer({});
+  const make=()=>({play:async()=>{},pause(){},removeAttribute(){},load(){},duration:1,currentTime:1,ended:true});
+  const a=make(),b=make(),wav=new Uint8Array([1,2,3]);
+  const results=[];
+  t.after(()=>player.clear());
+  const handlers={playing:()=>true,progress(){},failed:assert.fail,ended:()=>results.push(1)};
+  await player.playClip(a,{wav},1,handlers);
+  const old=a.onended;
+  await wait(520);
+  assert.deepEqual(results,[1]);
+  await player.playClip(b,{wav},1,handlers);
+  old();assert.deepEqual(results,[1]);
+  b.onended();old();assert.deepEqual(results,[1,1]);
+});

@@ -2,6 +2,7 @@
 // Standalone Electron utility process. One model, one CPU thread, no text or audio files.
 const fs = require('node:fs');
 const path = require('node:path');
+const profiles=require('./voice-options');
 let tts;
 
 function encodeWav(samples, sampleRate) {
@@ -25,7 +26,8 @@ function encodeWav(samples, sampleRate) {
   if (peak < 3) throw Error('Đoạn này không tạo được lời đọc.');
   return b;
 }
-function generate(text) {
+function generate(text, key) {
+  const profile=profiles.pick(key);
   const started = Date.now();
   if (!tts) {
     const runtime = require('./lib/sherpa-onnx.js');
@@ -39,18 +41,21 @@ function generate(text) {
       maxNumSentences:1,ruleFsts:'./vietnamese_tn.fst'
     });
   }
+  if (tts.numSpeakers!==5) throw Error('Gói giọng chưa đúng phiên bản.');
   const ready = Date.now();
   // sherpa's native TTS checks this flag on each request, not the global default.
   // Electron requires an ArrayBuffer owned by its V8 isolate.
-  const {samples,sampleRate} = tts.generate({text, enableExternalBuffer:false, generationConfig:{sid:0,speed:1,silenceScale:0.4}});
-  const wav = encodeWav(samples,sampleRate);
+  const {samples,sampleRate} = tts.generate({text, enableExternalBuffer:false, generationConfig:{sid:profile.sid,speed:1/(profile.tone*profile.length),silenceScale:0.35}});
+  // Light preset raises the female recording by one semitone. Compensate duration above.
+  const outputRate=Math.round(sampleRate*profile.tone);
+  const wav = encodeWav(samples,outputRate);
   return { wav: new Uint8Array(wav.buffer, wav.byteOffset, wav.length),
-    duration: samples.length/sampleRate, loadMs: ready-started, elapsedMs:Date.now()-ready,
+    profile:profile.key, duration: samples.length/outputRate, loadMs: ready-started, elapsedMs:Date.now()-ready,
     rssMiB:Math.round(process.memoryUsage().rss/1048576) };
 }
 if (process.parentPort) {
   process.parentPort.on('message', ({data})=>{
-    try { process.parentPort.postMessage({id:data.id,result:generate(data.text)}); }
+    try { process.parentPort.postMessage({id:data.id,result:generate(data.text,data.profile)}); }
     catch (e) {
       const error=process.env.TA_VOICE_QA==='1' ? String(e.stack||e).slice(0,1400) : true;
       process.parentPort.postMessage({id:data.id,error});

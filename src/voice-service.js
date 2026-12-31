@@ -1,4 +1,5 @@
 'use strict';
+const profiles=require('./voice-options');
 const os = require('node:os');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -8,7 +9,9 @@ function memory() {
 }
 function normalizedText(text) {
   if (typeof text !== 'string' || text.length > 280) throw Error('Đoạn đọc vượt giới hạn.');
-  const result=text.normalize('NFC').replace(/[\x00-\x1f\s]+/g,' ').trim();
+  const result=text.normalize('NFC').replace(/[\u200b-\u200f\ufeff]/gu,' ')
+    .replace(/[“”«»„‘’"…–—•*_~|<>{}()[\]「」【】]+/gu,' ')
+    .replace(/[\x00-\x1f\s]+/g,' ').trim();
   if (!/[\p{L}\p{N}]/u.test(result)) throw Error('Không có chữ để đọc.');
   return result;
 }
@@ -54,15 +57,15 @@ function createVoiceService(dir, fork, {idle=25000,timeout=45000}={}) {
         });
       }
       active.timer=setTimeout(()=>stop(Error('AI đọc quá chậm. Hãy đóng bớt ứng dụng rồi thử lại.')),timeout);
-      worker.postMessage({id:active.id,text:active.text});
+      worker.postMessage({id:active.id,text:active.text,profile:active.profile});
     } catch (e) {stop(e);}
   }
-  async function speak(text) {
+  async function speak(text, profile) {
     const value=normalizedText(text);
     return new Promise((resolve,reject)=>{
       // On rapid seeks, only the newest not-yet-started request matters.
       if(waiting) waiting.reject(Error('Đã thay đổi vị trí đọc.'));
-      waiting={text:value,resolve,reject,id:++seq};
+      waiting={text:value,profile:profiles.pick(profile).key,resolve,reject,id:++seq};
       pump();
     });
   }

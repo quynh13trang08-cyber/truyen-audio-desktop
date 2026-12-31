@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('audioAPI', {
   offlineStatus: () => ipcRenderer.invoke('offline:status'),
-  offlineRead: text => ipcRenderer.invoke('offline:read', text),
+  offlineRead: (text,profile) => ipcRenderer.invoke('offline:read',text,profile),
   releaseOffline: () => ipcRenderer.invoke('offline:release'),
   loadLibrary: () => ipcRenderer.invoke('library:load'),
   onFlushRequest: callback => { ipcRenderer.on('library:flush-request', () => callback()); },

@@ -2,13 +2,15 @@ const { app, BrowserWindow, ipcMain, dialog, net, safeStorage, shell } = require
 const path = require('node:path');
 const http = require('node:http');
 const { utilityProcess } = require('electron');
+// A single click must authorize the entire local playlist, including later clips.
+app.commandLine.appendSwitch('autoplay-policy','no-user-gesture-required');
 const { createVoiceService } = require('./voice-service');
 const offlineVoice = createVoiceService(
   path.join(path.basename(path.dirname(__dirname)) === 'app.asar' ? path.resolve(__dirname,'..','..') : path.dirname(__dirname), 'voice-vi'),
   (...args) => utilityProcess.fork(...args)
 );
 ipcMain.handle('offline:status', () => offlineVoice.status());
-ipcMain.handle('offline:read', (_event,text) => offlineVoice.speak(text));
+ipcMain.handle('offline:read', (_event,text,profile) => offlineVoice.speak(text,profile));
 ipcMain.handle('offline:release', () => offlineVoice.stop());
 app.on('before-quit', () => offlineVoice.stop());
 const crypto = require('node:crypto');

@@ -1,4 +1,14 @@
-# Truyện Audio Desktop 1.5.3 · Giọng AI Việt trên CPU
+# Truyện Audio Desktop 1.5.4 · Đọc truyện liên tục bằng giọng nữ
+
+[Hướng dẫn cho Windows x64](BAT-DAU-NHANH.md)
+
+- Lần đầu mở bản mới, ứng dụng chọn Ngọc Lan tông sáng. Độ cao tăng một nửa cung từ bản nữ tự nhiên, có bù thời lượng. Người nghe có thể đổi giữa bốn giọng nữ và năm lựa chọn mà vẫn dùng một mô hình. Windows và Google vẫn có trong danh sách bộ đọc.
+- Bộ đọc ngoại tuyến tách câu, giữ các mốc chương và dùng từng phần tử âm thanh riêng. Khi thiếu tín hiệu kết thúc, ứng dụng kiểm tra tiến độ để chuyển đoạn. Nếu phát lỗi, ứng dụng thử lại một lần tại vị trí đang nghe. Hẹn giờ, hàng đợi và lựa chọn tự chuyển chương vẫn có hiệu lực.
+- Kiểm tra trên Windows gồm phát hết hai chương, tạm dừng, phát tiếp, giả lập RAM thấp, bỏ sự kiện kết thúc đầu tiên và thử hẹn giờ dừng đúng cuối chương. Chạy trước và sau đóng gói với hồ sơ trống.
+- Đóng gói bằng Node.js 22, Python 3.12 hoặc 3.13 và tar.exe. Chạy `npm install` rồi `npm run dist:win`. Công cụ chuyển đổi chỉ dùng khi đóng gói. Bộ cài bao gồm mô hình INT8 và bốn giọng nữ, xem [nguồn](VOICE-NOTICES.txt).
+- Các ghi chú bên dưới mô tả phiên bản cũ.
+
+## Truyện Audio Desktop 1.5.3 · Giọng AI Việt trên CPU
 
 [Hướng dẫn sử dụng trên Windows x64](BAT-DAU-NHANH.md)
 

@@ -1,11 +1,11 @@
-# Truyện Audio Desktop 1.5.3 cho máy ít RAM
+# Truyện Audio Desktop 1.5.4 cho máy ít RAM
 
 ## Cài và nghe
 
 1. Trong bản cũ, vào **Cài đặt → Xuất dữ liệu**, chọn ZIP và TXT rồi xuất ra thư mục riêng. Đóng ứng dụng.
-2. Giải nén tệp tải từ GitHub Actions. Dùng **Truyen-Audio-Setup-1.5.3.exe** để cài. Chọn **Truyen-Audio-Portable-1.5.3.exe** nếu chỉ muốn chạy trực tiếp. Chỉ cần một trong hai.
-3. Mở **Cài đặt → AI Việt offline → Nghe thử và đo tốc độ**. Đọc kết quả ngay dưới nút. Không cần đăng nhập Google hoặc tải mô hình.
-4. Chọn **Dùng giọng này**. Mở một truyện, chọn chương và bấm Phát. Trong màn hình Đang nghe cũng có thể chọn bộ đọc **AI Việt offline · 4 GB**.
+2. Mở **Truyen-Audio-Setup-1.5.4.exe**. Nếu tải ZIP trên GitHub thì giải nén trước. Bản Portable có thể chạy trực tiếp.
+3. Mở truyện, chọn chương và bấm **Phát** một lần. Bản mới chọn sẵn **Ngọc Lan · Nữ trẻ, tông sáng** khi nâng cấp. Chọn phiên bản tự nhiên hoặc một giọng nữ khác ở mục **Giọng đọc** nếu thích.
+4. Để đọc qua nhiều chương, bật **Cài đặt → Tự động chuyển chương** và tắt hẹn giờ. **Nghe thử 3 câu** chỉ dùng để kiểm tra chất giọng và đo tốc độ.
 
 ## Khi máy chậm
 
