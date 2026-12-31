@@ -5,7 +5,7 @@ async function checkSources(){
   const api=window.audioAPI.books;
   const cases=[
     ['DTH','https://dichtienghoa.net/truyen/3303'],
-    ['STV','https://sangtacviet.com/truyen/jjwxc/1/8725299/'],
+    ['STV','https://sangtacviet.com/truyen/jjwxc/1/8725299/21/'],
     ['TAT','https://truclamtruyen.com/truyen/tat-den']
   ];
   const results={};
@@ -24,7 +24,8 @@ async function checkSources(){
       const p=await api.scan(url);
       status.list=p.book.chapters.length;
       status.locked=p.book.info.locked;
-      const index=p.book.chapters.findIndex(c=>!c.locked);
+      const index=p.book.chapters.findIndex(c=>!c.locked&&(name!=='STV'||c.url===url));
+      status.position=index+1;
       if(index<0)continue;
       started=await api.begin(p.id,index,index);
       timer();notice='';

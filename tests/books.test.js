@@ -111,3 +111,10 @@ test('duplicate chapters, redirected pages and locked entries are never accepted
  await assert.rejects(d.step(j.id,3),/khóa/);
  assert.equal((await d.take(j.id)).length,1);
 });
+test('STV reads the translated content rather than its surrounding controls and resolves chapter 21',async()=>{
+  const links=Array.from({length:24},(_,k)=>'<a class="listchapitem unvip" href="about:blank" id="'+(k+1)+'">['+(k+1)+'] Chương '+(k+1)+':: Buổi sáng</a>').join('');
+  const book=await discover(stv+'21/',async url=>({url,html:'<h1>Học viện</h1><div id="chaptercontainerinner">'+links+'</div>'}));
+  assert.equal(book.chapters[20].url,stv+'21/');
+  const r=extractWebsiteChapter('<span class="chapter-title">[21] Thứ 21 chương</span><div id="content-container"><div class="contentbox" id="cld-123-21"><span>'+body(21)+'</span><br><span>'+body(22)+'</span></div></div>',stv+'21/');
+  assert.equal(r.content,body(21)+'\n\n'+body(22));assert.match(r.title,/21/);
+});

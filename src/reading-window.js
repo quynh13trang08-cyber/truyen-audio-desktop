@@ -10,7 +10,18 @@ function snapshot(kind,source){
   if(challenge)return {challenge:true};
   if(!document.body)return {};
   const stv=source==='stv',list=kind==='catalog';
-  const content=document.querySelector('#maincontent')||document.querySelector('#content-container');
+  if(stv){
+    const choices=Array.from(document.querySelectorAll('.modal-body .seloption'));
+    const option=choices.find(c=>c.textContent.trim()==='Tiếng Việt'&&c.getClientRects().length);
+    if(option&&choices.some(c=>c.textContent.trim()==='English'))return {language:true};
+  }
+  const box=document.querySelector('#content-container');
+  const active=box?.querySelector('.contentbox[id^="cld-"]');
+  if(active&&stv&&!list){
+    const ids=location.pathname.split('/').filter(Boolean).slice(-2);
+    if(active.id!=='cld-'+ids.join('-'))return {};
+  }
+  const content=active||document.querySelector('#maincontent')||box;
   if(stv&&list&&!document.querySelector('#chaptercontainerinner a,.listchapitem,#chapterlist a[href*="/truyen/"]'))return {};
   if(stv&&!list&&content){
     const text=content.innerText.trim();
@@ -19,7 +30,8 @@ function snapshot(kind,source){
   const doc=document.documentElement.cloneNode(true);
   doc.querySelectorAll('script,style,link,noscript,iframe,svg,object,video,audio,canvas,img,input,textarea,form,template').forEach(el=>el.remove());
   if(stv&&!list&&content){
-    const c=doc.querySelector('#maincontent')||doc.querySelector('#content-container');
+    // Keep exactly the visible translation. Some chapters replace the placeholder's ID.
+    const c=doc.querySelector('#content-container')||doc.querySelector('#maincontent');
     if(c)c.innerText=content.innerText;
     const heading=doc.querySelector('#bookchapnameholder');
     if(heading&&heading.textContent.trim().length>2)heading.classList.add('chapter-title');
@@ -42,11 +54,11 @@ function openVisibleEntry(label,number,source){
 }
 
 function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
-  let viewer,source,stop=0;
+  let viewer,source,stop=0,nextChapter=null;
   function close(){
     ++stop;
     if(viewer&&!viewer.isDestroyed())viewer.destroy();
-    viewer=null;
+    viewer=null;nextChapter=null;
   }
   function show(){
     if(viewer&&!viewer.isDestroyed()){viewer.show();viewer.focus();return true;}
@@ -83,14 +95,20 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
     if(u.protocol!=='https:'||u.origin!==spec.origin||!bookSpec(link).dynamic)throw Error('Nguồn này cần đường dẫn HTTPS hợp lệ.');
     const win=ensure(spec),wc=win.webContents,token=stop;
     const jump=entry?.jump;
-    let attempted=false,requested=false;
+    let destination=u.href;
+    if(jump&&nextChapter&&nextChapter.index===entry.num&&nextChapter.book===spec.url){
+      const following=await validate(nextChapter.href);
+      if(accepts(spec,following.href))destination=following.href;
+    }
+    nextChapter=null;
+    let attempted=false,requested=false,languageSelected=false;
     const target=u.pathname.replace(/\/+$/,'');
     const t0=Date.now();
     let manual=false,last='',error='',ready=false,loadError='';
     const current=()=>token===stop&&!win.isDestroyed()&&!wc.isDestroyed();
     const onReady=()=>{ready=true;};
     wc.once('dom-ready',onReady);
-    wc.loadURL(u.href).catch(e=>{loadError=e.message;});
+    wc.loadURL(destination).catch(e=>{loadError=e.message;});
     const menu='('+snapshot.toString()+')("catalog",'+JSON.stringify(spec.id)+')';
     const script='('+snapshot.toString()+')('+JSON.stringify(kind)+','+JSON.stringify(spec.id)+')';
     try{
@@ -98,6 +116,17 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
         await pause(700);
         if(!current())break;
         if(!ready){if(loadError&&!wc.isLoading())throw Error('Không mở được trang nguồn. Hãy kiểm tra kết nối.');continue;}
+        if(spec.id==='stv'&&!languageSelected){
+          try{
+            const changed=await wc.executeJavaScriptInIsolatedWorld(1001,[{code:`(()=>{
+              const choices=Array.from(document.querySelectorAll('.modal-body .seloption'));
+              const option=choices.find(c=>c.textContent.trim()==='Tiếng Việt'&&c.getClientRects().length);
+              if(!option||!choices.some(c=>c.textContent.trim()==='English'))return false;
+              option.click();return true;
+            })()`}]);
+            if(changed){languageSelected=true;continue;}
+          }catch{continue;}
+        }
         if(jump){
           let here;
           try{here=new URL(wc.getURL());}catch{continue;}
@@ -132,11 +161,17 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
             if(kind==='chapter'){
               const result=extractWebsiteChapter(view.html,view.url);
               if(jump){
-                const n=chapterNumber(result.title.replace(/^\[\d+\]\s*/,''));
+                const n=chapterNumber(result.title.replace(/^\[\d+\]\s*/,'').replace(/^Thứ (\d+) chương/i,'Chương $1'));
                 if(n!==null&&entry.num!==null&&n!==entry.num)throw Error('Tên chương không khớp với mục đã chọn.');
                 if(n===null&&!result.title.includes(entry.label.slice(0,25)))throw Error('Không xác nhận được tên chương. Đã dừng để tránh lưu nhầm.');
               }
-              if(result.content===last)return view;
+              if(result.content===last){
+                if(jump&&spec.id==='stv'&&Number.isInteger(entry.num)){
+                  const href=await wc.executeJavaScriptInIsolatedWorld(1001,[{code:"document.querySelector('#navnexttop[href]')?.href || ''"}]);
+                  if(href&&href!==view.url&&accepts(spec,href))nextChapter={index:entry.num+1,book:spec.url,href};
+                }
+                return view;
+              }
               last=result.content;
             }else{
               const {pageCatalog}=require('./book-source');
