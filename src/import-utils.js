@@ -151,7 +151,12 @@
   const DEFAULT_PART_TARGET_WORDS = 55_000;
 
   function countWords(value) {
-    return (String(value ?? '').match(/\S+/gu) || []).length;
+    // Count without retaining a separate string for every word in a long book.
+    const text=String(value ?? '');
+    const words=/\S+/gu;
+    let count=0;
+    while (words.test(text)) count++;
+    return count;
   }
 
   function choosePartCount(totalWords, minWords, maxWords, targetWords) {
@@ -191,14 +196,23 @@
   function nearestCandidate(candidates, target, minWords, maxWords, startWord) {
     let best = null;
     let bestDistance = Infinity;
-    for (const candidate of candidates) {
+    // Offsets and word indices are ordered. Skip previous parts without copying the list.
+    let low=0, high=candidates.length;
+    while (low<high) {
+      const mid=(low+high)>>>1;
+      if (candidates[mid].wordIndex < startWord+minWords) low=mid+1;
+      else high=mid;
+    }
+    for (let i=low;i<candidates.length;i++) {
+      const candidate=candidates[i];
       const partWords = candidate.wordIndex - startWord;
-      if (partWords < minWords || partWords > maxWords) continue;
+      if (partWords > maxWords) break;
       const distance = Math.abs(partWords - target);
       if (distance < bestDistance) {
         best = candidate;
         bestDistance = distance;
       }
+      if (partWords >= target) break;
     }
     return best;
   }
@@ -219,7 +233,6 @@
     const relaxedMax = Math.max(maxWords, Math.ceil(average * 1.1));
     const tolerance = Math.max(1_000, Math.floor(maxWords * 0.02));
     const cuts = [];
-    let startOffset = 0;
     let startWord = 0;
 
     for (let partIndex = 0; partIndex < partCount - 1; partIndex++) {
@@ -229,11 +242,9 @@
       let lower = Math.max(relaxedMin, remainingWords - relaxedMax * (partsLeft - 1));
       let upper = Math.min(relaxedMax, remainingWords - relaxedMin * (partsLeft - 1));
       if (lower > upper) return null;
-      const candidates = chapterCandidates.filter(candidate => candidate.offset > startOffset);
-      const chosen = nearestCandidate(candidates, target, Math.max(1, lower - tolerance), upper + tolerance, startWord);
+      const chosen = nearestCandidate(chapterCandidates, target, Math.max(1, lower - tolerance), upper + tolerance, startWord);
       if (!chosen) return null;
       cuts.push(chosen);
-      startOffset = chosen.offset;
       startWord = chosen.wordIndex;
     }
 
@@ -252,9 +263,7 @@
     const minWords = Math.max(1, Math.floor(Number(options.minWords) || DEFAULT_PART_MIN_WORDS));
     const maxWords = Math.max(minWords, Math.floor(Number(options.maxWords) || DEFAULT_PART_MAX_WORDS));
     const targetWords = Math.max(minWords, Math.min(maxWords, Math.floor(Number(options.targetWords) || DEFAULT_PART_TARGET_WORDS)));
-    const wordStarts = [];
-    for (const match of text.matchAll(/\S+/gu)) wordStarts.push(match.index);
-    const totalWords = wordStarts.length;
+    const totalWords = countWords(text);
     if (!totalWords) return [];
     if (totalWords <= maxWords) {
       return [{ index: 0, total: 1, start: 0, end: text.length, words: totalWords, content: text }];
@@ -264,17 +273,13 @@
     if (partCount === 1) {
       return [{ index: 0, total: 1, start: 0, end: text.length, words: totalWords, content: text }];
     }
+    const wordStarts = new Uint32Array(totalWords);
+    let word=0;
+    for (const match of text.matchAll(/\S+/gu)) wordStarts[word++]=match.index;
     const chapterCandidates = [];
     const headingPattern = /^[ \t]*(?:#{1,6}[ \t]*)?((?:chương|chapter|hồi|phần|quyển|tập)[ \t]+[^\n]{1,100})[ \t]*$/gimu;
     for (const match of text.matchAll(headingPattern)) {
       if (match.index > 0) chapterCandidates.push({ offset: match.index, wordIndex: wordIndexAt(wordStarts, match.index) });
-    }
-
-    const paragraphCandidates = [];
-    const paragraphPattern = /\n(?:[ \t]*\n)+/gu;
-    for (const match of text.matchAll(paragraphPattern)) {
-      const offset = match.index + match[0].length;
-      if (offset > 0 && offset < text.length) paragraphCandidates.push({ offset, wordIndex: wordIndexAt(wordStarts, offset) });
     }
 
     const chapterCuts = findChapterPartition(chapterCandidates, totalWords, partCount, minWords, maxWords, targetWords);
@@ -288,6 +293,13 @@
           content: text.slice(boundary.offset, next.offset)
         };
       });
+    }
+
+    const paragraphCandidates = [];
+    const paragraphPattern = /\n(?:[ \t]*\n)+/gu;
+    for (const match of text.matchAll(paragraphPattern)) {
+      const offset = match.index + match[0].length;
+      if (offset > 0 && offset < text.length) paragraphCandidates.push({ offset, wordIndex: wordIndexAt(wordStarts, offset) });
     }
 
     // If all parts cannot be made from whole chapters, use paragraph boundaries
@@ -311,8 +323,7 @@
         upper = Math.min(remainingWords - 1, Math.ceil(target + tolerance));
       }
 
-      const localize = list => list.filter(candidate => candidate.offset > startOffset);
-      let chosen = nearestCandidate(localize(paragraphCandidates), target, lower, upper, startWord);
+      let chosen = nearestCandidate(paragraphCandidates, target, lower, upper, startWord);
 
       // Final fallback uses the word-start index directly instead of allocating
       // one object for every word in a large TXT file.
@@ -334,8 +345,12 @@
   }
 
   function countChapters(value) {
-    const parsed = parseChapterSections(value);
-    return parsed.hasHeadings ? parsed.blocks.length : (parsed.text ? 1 : 0);
+    const text=normalizeText(value);
+    let count=0;
+    for (const match of text.matchAll(/[^\n]+/gu)) {
+      if (HEADING_RE.test(match[0])) count++;
+    }
+    return count || (text ? 1 : 0);
   }
 
   return {

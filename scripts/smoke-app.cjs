@@ -45,4 +45,4 @@ app.on('browser-window-created',(_e,win)=>{
     } catch(err){console.error(err);app.exit(1);}
   });
 });
-require(path.resolve(__dirname,'../dist/win-unpacked/resources/app.asar/src/main.js'));
+require(path.resolve(__dirname,process.argv[3]==='source'?'../src/main.js':'../dist/win-unpacked/resources/app.asar/src/main.js'));

@@ -121,3 +121,17 @@ test('falls back to paragraph boundaries when whole-chapter grouping would leave
   assert.equal(parts.map(part => part.content).join(''), source);
   assert.ok(parts.every(part => part.words >= 50_000 && part.words <= 60_000));
 });
+
+test('compact indexes retain accents, line endings and whole chapters across splits', () => {
+  const helpers=require('../src/import-utils');
+  const source=Array.from({length:120},(_,i)=>'Chương '+(i+1)+'\r\n'+('Một đêm mùa hạ. '.repeat(250))+'\r\n\r\n').join('');
+  const normalized=helpers.normalizeText(source);
+  assert.equal(helpers.countChapters(source),120);
+  assert.equal(helpers.countWords(source),120240);
+  const parts=helpers.splitIntoStoryParts(source);
+  assert.equal(parts.length,2);
+  assert.equal(parts.map(p=>p.content).join(''),normalized);
+  assert.ok(parts.every(p=>p.content.startsWith('Chương ')));
+  assert.equal(helpers.countChapters(''),0);
+  assert.equal(helpers.countChapters('Lời tựa\n# Chương 1\n Một\n\nChương 2\n Hai'),2);
+});

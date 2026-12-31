@@ -62,6 +62,7 @@ async function tryOffline() {
     audio.onended=()=>{if (preview===audio) stopPreview();};
     audio.onerror=()=>{if (preview===audio){label.textContent='Không phát được giọng mẫu.';stopPreview();}};
     audio.src=offline.source(result);
+    audio.playbackRate=speed;
     await audio.play();
   } catch (e) {
     if (preview!==audio) return;
@@ -90,7 +91,7 @@ function toast(message) {
 }
 
 function wordCount(text) {
-  return (String(text || '').trim().match(/\S+/g) || []).length;
+  return ImportUtils.countWords(text);
 }
 
 function activeStory() {
@@ -135,7 +136,7 @@ window.audioAPI.onFlushRequest(async () => {
 function showView(view) {
   if (!viewTitles[view]) return;
   if (view!=='settings') stopPreview();
-  if (view==='listen' && activeStory()) renderReadingContent(activeStory(),state.selectedChapterIndex);
+  if (view==='listen' && activeStory() && state.needsReadingRefresh) renderReadingContent(activeStory(),state.selectedChapterIndex);
   if (view==='settings') refreshOffline();
   if (view==='library') renderLibrary();
   state.activeView = view;
@@ -155,6 +156,7 @@ function applyTheme() {
 }
 
 const storyWordCounts = new WeakMap();
+const storyChapterCounts = new WeakMap();
 function storyWordCount(story) {
   const known = storyWordCounts.get(story);
   if (known && known.content === story.content) return known.count;
@@ -282,13 +284,11 @@ function continueAfterChunk(callback) {
 
 function findChapters(text) {
   const chapters = [];
-  const lines = String(text || '').split(/\n/);
-  let offset = 0;
+
   const pattern = /^\s*(?:#{1,6}\s*)?((chương|chapter|hồi|phần|quyển|tập)\s+[^\n]{1,100})\s*$/iu;
-  for (const line of lines) {
-    const match = line.match(pattern);
-    if (match) chapters.push({ title: match[1].trim(), start: offset });
-    offset += line.length + 1;
+  for (const line of String(text || '').matchAll(/[^\n]+/g)) {
+    const match = line[0].match(pattern);
+    if (match) chapters.push({ title: match[1].trim(), start: line.index });
   }
   if (chapters.length) {
     if (chapters[0].start > 0) chapters.unshift({ title: 'Phần mở đầu', start: 0 });
@@ -299,26 +299,21 @@ function findChapters(text) {
 
 function renderReadingContent(story, chapterIndex = state.selectedChapterIndex) {
   const container = $('readingContent');
+  paragraphList=[]; highlighted=null; state.needsReadingRefresh=false;
   container.replaceChildren();
   if (!story) return;
   const range = PlayerUtils.chapterRange(state.chapters, chapterIndex, story.content.length);
   state.selectedChapterIndex = range.index;
   const chapterText = story.content.slice(range.start, range.end);
   const paragraphPattern = /\S[\s\S]*?(?=\n\s*\n|$)/g;
-  const matches = [...chapterText.matchAll(paragraphPattern)];
-  if (!matches.length && chapterText.trim()) {
-    const p = document.createElement('p');
-    p.textContent = chapterText;
-    p.dataset.start = String(range.start);
-    p.dataset.length = String(chapterText.length);
-    container.append(p);
-  } else {
-    matches.forEach(match => {
+  const matches = chapterText.matchAll(paragraphPattern);
+  for (const match of matches) {
       const part = match[0].trimEnd();
       const wrapper = document.createElement('div');
       wrapper.className = 'reading-paragraph';
       const p = document.createElement('p');
       p.textContent = part;
+      paragraphList.push(p);
       p.dataset.start = String(range.start + match.index);
       p.dataset.length = String(part.length);
       const edit = document.createElement('button');
@@ -331,7 +326,6 @@ function renderReadingContent(story, chapterIndex = state.selectedChapterIndex) 
       }));
       wrapper.append(p, edit);
       container.append(wrapper);
-    });
   }
   $('readingTitle').textContent = `${story.title} — ${range.title}`;
   updateActiveParagraph();
@@ -348,7 +342,7 @@ function renderChapterBrowser() {
     return;
   }
   $('chapterStoryTitle').textContent = story.title;
-  $('chapterStoryMeta').textContent = `${state.chapters.length.toLocaleString('vi-VN')} chương/phần · ${wordCount(story.content).toLocaleString('vi-VN')} từ`;
+  $('chapterStoryMeta').textContent = `${state.chapters.length.toLocaleString('vi-VN')} chương/phần · ${storyWordCount(story).toLocaleString('vi-VN')} từ`;
   $('chapterCount').textContent = `${state.chapters.length.toLocaleString('vi-VN')} chương`;
   $('continueSavedPosition').disabled = !(Number(story.progress) > 0);
   const query = $('chapterSearchInput').value.trim().toLocaleLowerCase('vi');
@@ -451,7 +445,7 @@ function continueFromSavedPosition() {
   state.position = Math.max(0, Math.min(Number(story.progress) || 0, story.content.length));
   state.chapters = findChapters(story.content);
   state.selectedChapterIndex = PlayerUtils.chapterIndexAt(state.chapters, state.position);
-  state.chunks = splitIntoChunks(story.content, chunkSize(), chapterBoundaries());
+  if (!state.isPlaying && !state.utterance && !state.cloudActive) state.chunks = [];
   renderChapters();
   renderReadingContent(story, state.selectedChapterIndex);
   updateProgress();
@@ -465,7 +459,7 @@ function openSelectedChapter(index) {
   const range = PlayerUtils.chapterRange(state.chapters, index, story.content.length);
   state.selectedChapterIndex = index;
   state.position = range.start;
-  state.chunks = splitIntoChunks(story.content, chunkSize(), chapterBoundaries());
+  state.chunks = [];
   story.progress = state.position;
   $('nowTitle').textContent = story.title;
   $('nowMeta').textContent = `${range.title} · ${wordCount(story.content.slice(range.start, range.end)).toLocaleString('vi-VN')} từ`;
@@ -523,7 +517,7 @@ function startNextQueuedChapter() {
     if (index < 0) index = PlayerUtils.chapterIndexAt(state.chapters, Math.min(item.chapterStart, story.content.length));
     state.selectedChapterIndex = index;
     state.position = state.chapters[index]?.start || 0;
-    state.chunks = splitIntoChunks(story.content, chunkSize(), chapterBoundaries());
+    state.chunks = [];
     state.settings.playQueue = state.playQueue.map(entry => ({ ...entry }));
     $('nowTitle').textContent = story.title;
     $('nowMeta').textContent = `${state.chapters[index]?.title || 'Chương'} · Hàng đợi phát`;
@@ -602,8 +596,8 @@ function applyContentChange(newContent, reason, preferredPosition = state.positi
   story.progress = state.position;
   state.chapters = findChapters(story.content);
   state.selectedChapterIndex = PlayerUtils.chapterIndexAt(state.chapters, state.position);
-  state.chunks = splitIntoChunks(story.content, chunkSize(), chapterBoundaries());
-  $('nowMeta').textContent = `${wordCount(story.content).toLocaleString('vi-VN')} từ · Đã lưu trên thiết bị`;
+  state.chunks = [];
+  $('nowMeta').textContent = `${storyWordCount(story).toLocaleString('vi-VN')} từ · Đã lưu trên thiết bị`;
   renderReadingContent(story, state.selectedChapterIndex);
   renderChapterBrowser();
   $('undoEdit').disabled = !Array.isArray(story.editHistory) || !story.editHistory.length;
@@ -770,22 +764,25 @@ function renderReplacementRules() {
   updateReplacementPreview();
 }
 
+let paragraphList=[], highlighted=null;
 function updateActiveParagraph() {
-  const paragraphs = [...$('readingContent').querySelectorAll('p')];
-  if (!paragraphs.length) return;
-  let active = paragraphs[0];
-  for (const p of paragraphs) {
-    if (Number(p.dataset.start) <= state.position) active = p;
-    else break;
+  let lo=0,hi=paragraphList.length;
+  while(lo<hi){
+    const mid=(lo+hi)>>>1;
+    if(Number(paragraphList[mid].dataset.start)<=state.position) lo=mid+1;
+    else hi=mid;
   }
-  paragraphs.forEach(p => p.classList.toggle('current-reading', p === active && state.isPlaying));
-  if (state.isPlaying && active) {
-    const box = $('readingContent');
-    const boxRect = box.getBoundingClientRect();
-    const pRect = active.getBoundingClientRect();
-    if (pRect.top < boxRect.top + 20 || pRect.bottom > boxRect.bottom - 20) {
-      active.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    }
+  const active=state.isPlaying ? paragraphList[Math.max(0,lo-1)] : null;
+  if(active===highlighted) return;
+  highlighted?.classList.remove('current-reading');
+  highlighted=active;
+  if(!active) return;
+  active.classList.add('current-reading');
+  if(state.activeView!=='listen') return;
+  const box=$('readingContent').getBoundingClientRect();
+  const rect=active.getBoundingClientRect();
+  if(rect.top<box.top+20 || rect.bottom>box.bottom-20) {
+    active.scrollIntoView({block:'center',behavior:'smooth'});
   }
 }
 
@@ -802,6 +799,7 @@ function updateProgress() {
   if (chapterIndex !== state.selectedChapterIndex && state.activeId) {
     state.selectedChapterIndex = chapterIndex;
     if (state.activeView === 'listen') renderReadingContent(story, chapterIndex);
+    else state.needsReadingRefresh=true;
     renderChapters();
     if (state.activeView === 'chapters') renderChapterBrowser();
   }
@@ -833,9 +831,9 @@ function openStory(id, autoNavigate = false) {
   state.position = Math.max(0, Math.min(story.progress || 0, story.content.length));
   state.chapters = findChapters(story.content);
   state.selectedChapterIndex = PlayerUtils.chapterIndexAt(state.chapters, state.position);
-  state.chunks = splitIntoChunks(story.content, chunkSize(), chapterBoundaries());
+  state.chunks = [];
   $('nowTitle').textContent = story.title;
-  $('nowMeta').textContent = `${wordCount(story.content).toLocaleString('vi-VN')} từ · Đã lưu trên thiết bị`;
+  $('nowMeta').textContent = `${storyWordCount(story).toLocaleString('vi-VN')} từ · Đã lưu trên thiết bị`;
   $('miniTitle').textContent = story.title;
   $('playPause').textContent = '▶';
   $('miniPlay').textContent = '▶';
@@ -862,6 +860,7 @@ function deleteStory(id) {
     $('nowTitle').textContent = 'Chưa chọn truyện';
     $('readingTitle').textContent = 'Chưa chọn truyện';
     $('miniTitle').textContent = 'Chưa phát truyện';
+    paragraphList=[]; highlighted=null;
     $('readingContent').innerHTML = '<div class="reading-placeholder"><span>♫</span><p>Nội dung truyện sẽ hiển thị tại đây.</p></div>';
   }
   state.library = state.library.filter(item => item.id !== id);
@@ -940,7 +939,7 @@ function populateVoiceSelects() {
     const hasVi = state.voices.some(voice => /^vi([_-]|$)/i.test(voice.lang));
     $('voiceHelp').textContent = hasVi
       ? 'Đã tìm thấy giọng tiếng Việt trên Windows. Chế độ này hoạt động ngoại tuyến.'
-      : 'Chưa phát hiện giọng tiếng Việt trong Windows. Có thể chuyển sang Google truyền thống hoặc Google AI.';
+      : 'Chưa có giọng tiếng Việt trên Windows. Chọn AI Việt offline để nghe không cần mạng, hoặc chọn giọng Google.';
   } else if (engine === 'google-standard') {
     $('voiceHelp').textContent = 'Google truyền thống (Standard) cần Internet và tài khoản Google Cloud đã kết nối. Có thể chọn giọng nữ hoặc nam.';
   } else {
@@ -996,7 +995,7 @@ function speakFrom(globalPosition) {
   state.chunks = splitIntoChunks(story.content, chunkSize(), chapterBoundaries());
   if (!state.voices.length) loadVoices();
   if (!state.voices.length) {
-    toast('Windows chưa cung cấp giọng đọc. Hãy kiểm tra cài đặt giọng nói hoặc chọn Google.');
+    toast('Windows chưa có giọng đọc. Hãy chọn AI Việt offline hoặc kiểm tra cài đặt giọng nói.');
     return;
   }
   state.utterance = null;
@@ -1162,6 +1161,7 @@ function stopSpeech(save = true) {
   state.cloudSession++; state.cloudActive = false; state.cloudPending = false; state.cloudSegment = null;
   if (state.cloudAudio) { state.cloudAudio.pause(); state.cloudAudio.removeAttribute('src'); state.cloudAudio.load(); }
   state.utterance = null;
+  state.chunks=[];
   setPlaying(false);
   if (save && activeStory()) { updateProgress(); scheduleSave(); }
 }
@@ -1251,7 +1251,12 @@ function refreshAppendTargetOptions() {
   state.library.forEach(story => {
     const option = document.createElement('option');
     option.value = story.id;
-    option.textContent = `${story.title} · ${ImportUtils.countChapters(story.content)} chương/phần`;
+    let entry=storyChapterCounts.get(story);
+    if (!entry || entry.content!==story.content) {
+      entry={content:story.content,count:ImportUtils.countChapters(story.content)};
+      storyChapterCounts.set(story,entry);
+    }
+    option.textContent = `${story.title} · ${entry.count} chương/phần`;
     select.append(option);
   });
   if (state.library.some(story => story.id === previous)) select.value = previous;
@@ -1342,7 +1347,7 @@ function appendFileToExistingStory() {
   const oldContent = target.content;
   const oldProgress = Number(target.progress) || 0;
   const wasPlayingTarget = state.activeId === target.id && state.isPlaying;
-  if (wasPlayingTarget) stopSpeech(false);
+  if (state.activeId === target.id) stopSpeech(false);
   if (!Array.isArray(target.editHistory)) target.editHistory = [];
   target.editHistory.push({ content: oldContent, progress: oldProgress, action: 'Trước khi bổ sung chương', at: new Date().toISOString() });
   if (target.editHistory.length > 30) target.editHistory.splice(0, target.editHistory.length - 30);
@@ -1354,7 +1359,7 @@ function appendFileToExistingStory() {
     state.position = target.progress;
     state.chapters = findChapters(target.content);
     state.selectedChapterIndex = PlayerUtils.chapterIndexAt(state.chapters, state.position);
-    state.chunks = splitIntoChunks(target.content, chunkSize(), chapterBoundaries());
+    state.chunks = [];
     $('nowMeta').textContent = `${wordCount(target.content).toLocaleString('vi-VN')} từ · Đã lưu trên thiết bị`;
     renderReadingContent(target);
     $('undoEdit').disabled = !target.editHistory.length;
@@ -1761,6 +1766,7 @@ async function init() {
     state.library = []; state.activeId = null; state.position = 0; state.chapters = []; state.selectedChapterIndex = 0; state.playQueue = []; state.settings.playQueue = [];
     await persistNow(); renderLibrary(); renderChapterBrowser(); renderPlayQueue();
     $('nowTitle').textContent = 'Chưa chọn truyện'; $('readingTitle').textContent = 'Chưa chọn truyện'; $('miniTitle').textContent = 'Chưa phát truyện';
+    paragraphList=[]; highlighted=null;
     $('readingContent').innerHTML = '<div class="reading-placeholder"><span>♫</span><p>Nội dung truyện sẽ hiển thị tại đây.</p></div>';
     toast('Đã xóa thư viện.');
   });

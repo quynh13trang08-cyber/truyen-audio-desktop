@@ -42,7 +42,10 @@ function createVoiceService(dir, fork, {idle=25000,timeout=45000}={}) {
         child.on('message',msg=>{
           if (worker!==child || !active || msg?.id!==active.id) return;
           clearTimeout(active.timer);
-          if (msg.error || !msg.result?.wav?.byteLength) return stop(Error(fail));
+          if (msg.error || !msg.result?.wav?.byteLength) {
+            if (process.env.TA_VOICE_QA==='1') console.error('Voice QA:',msg.error);
+            return stop(Error(fail));
+          }
           const done=active;
           active=null;
           done.resolve({...msg.result,...memory()});

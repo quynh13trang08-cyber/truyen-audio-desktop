@@ -40,7 +40,9 @@ function generate(text) {
     });
   }
   const ready = Date.now();
-  const {samples,sampleRate} = tts.generate({text, generationConfig:{sid:0,speed:1,silenceScale:0.4}});
+  // sherpa's native TTS checks this flag on each request, not the global default.
+  // Electron requires an ArrayBuffer owned by its V8 isolate.
+  const {samples,sampleRate} = tts.generate({text, enableExternalBuffer:false, generationConfig:{sid:0,speed:1,silenceScale:0.4}});
   const wav = encodeWav(samples,sampleRate);
   return { wav: new Uint8Array(wav.buffer, wav.byteOffset, wav.length),
     duration: samples.length/sampleRate, loadMs: ready-started, elapsedMs:Date.now()-ready,
@@ -49,7 +51,10 @@ function generate(text) {
 if (process.parentPort) {
   process.parentPort.on('message', ({data})=>{
     try { process.parentPort.postMessage({id:data.id,result:generate(data.text)}); }
-    catch (e) { console.error('Offline voice:',e.message); process.parentPort.postMessage({id:data.id,error:true}); }
+    catch (e) {
+      const error=process.env.TA_VOICE_QA==='1' ? String(e.stack||e).slice(0,1400) : true;
+      process.parentPort.postMessage({id:data.id,error});
+    }
   });
 }
 module.exports={encodeWav};

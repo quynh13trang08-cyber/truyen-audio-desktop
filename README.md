@@ -1,4 +1,14 @@
-# Truyện Audio Desktop 1.5.2 – nguồn Dịch Tiếng Hoa và Sáng Tác Việt
+# Truyện Audio Desktop 1.5.3 · Giọng AI Việt trên CPU
+
+[Hướng dẫn sử dụng trên Windows x64](BAT-DAU-NHANH.md)
+
+- AI Việt offline dùng mô hình Piper VAIS-1000 INT8, sherpa-onnx 2.0.4, từ điển và bộ chuẩn hóa tiếng Việt. Xem [nguồn và giấy phép](VOICE-NOTICES.txt). Giọng kèm sẵn trong cả Setup và Portable.
+- Mô hình chỉ nạp khi nghe thử hoặc phát. Một tiến trình riêng, một luồng suy luận CPU. Khi đủ bộ nhớ, ứng dụng chuẩn bị tối đa một đoạn kế tiếp trong cùng chương. Dưới 384 MiB khả dụng, ứng dụng bỏ qua việc tạo trước. Tiến trình được thu hồi sau 25 giây không có yêu cầu hoặc khi đổi khỏi bộ đọc AI Việt.
+- Mẫu kiểm tra đo thời gian tạo giọng và lượng RAM tiến trình giọng đọc đang dùng. Tốc độ thực tế phụ thuộc CPU, dung lượng bộ nhớ khả dụng và độ dài câu. Không cần Drive, Python hay kết nối mạng để dùng giọng kèm sẵn.
+- Ứng dụng giữ bộ đọc do người dùng chọn. Bấm sửa sẽ dừng phát để tránh sửa nhầm khi hàng đợi chuyển truyện. Giữ tạm dừng khi tua, dừng ở cuối thay vì lặp và ưu tiên đúng vị trí khi có hai chương trùng tên.
+- Máy đóng gói cần Windows x64, Node.js 22, npm, tar.exe và mạng để tải các gói. Chạy `npm install` rồi `npm run dist:win`. Quy trình xác minh SHA-256 của ba tệp giọng trước khi giải nén và chạy kiểm tra Electron với hồ sơ tạm trên bản đóng gói. Không đưa kho giọng hay dữ liệu người nghe vào Git.
+
+## Truyện Audio Desktop 1.5.2 – nguồn Dịch Tiếng Hoa và Sáng Tác Việt
 
 - Dịch Tiếng Hoa: đường dẫn chương dạng /truyen/<mã truyện>/<mã chương>; ưu tiên hai nhóm điều hướng trước/sau đã quan sát từ trang công khai, bỏ dòng điều khiển cập nhật nội dung, ưu tiên tiêu đề chương. Nếu không nhận diện được, thử vùng nội dung như 1.5.1.
 - Sáng Tác Việt: nhận diện domain, hướng dẫn dùng URL chương; vẫn dùng bộ trích xuất chung. Chưa xác minh được HTML của chương mẫu nên không có selector riêng đã xác thực.
@@ -62,7 +72,7 @@
 1. Giải nén thư mục `TruyenAudioDesktop` và đưa toàn bộ nội dung vào repository GitHub riêng (có thể để Private).
 2. Giữ thư mục ẩn `.github/workflows` và file `package.json` ở thư mục gốc.
 3. Mở tab **Actions** → workflow **Build Truyen Audio for Windows** → **Run workflow**, hoặc đẩy commit lên `main`/`master` để workflow tự chạy.
-4. Khi build thành công, tải artifact `Truyen-Audio-Windows-Installer`, giải nén và chạy `Truyen-Audio-Setup-1.5.2.exe`.
+4. Khi build thành công, tải artifact `Truyen-Audio-Windows-Installer`, giải nén và chạy `Truyen-Audio-Setup-1.5.3.exe`.
 5. Workflow cài các dependency trong `package.json`, kiểm tra cú pháp JavaScript rồi đóng gói NSIS.
 
 ## Chạy thử khi có Node.js
@@ -71,6 +81,7 @@ Yêu cầu Node.js 22 trở lên và kết nối Internet trong lần cài thư 
 
 ```bash
 npm install
+npm run voice:prepare
 npm start
 ```
 

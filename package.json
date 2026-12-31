@@ -9,7 +9,7 @@
     "start": "electron .",
     "dist:win": "electron-builder --win nsis portable",
     "test": "node --test",
-    "predist:win": "npm test && npm run voice:prepare",
+    "predist:win": "npm test && npm run voice:prepare && node scripts/check-dist.cjs --source",
     "voice:prepare": "node scripts/prepare-voice.cjs",
     "postdist:win": "node scripts/check-dist.cjs"
   },
