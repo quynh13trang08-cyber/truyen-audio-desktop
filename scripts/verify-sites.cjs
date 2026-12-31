@@ -17,7 +17,7 @@ async function checkSources(){
     const status=results[name]={};
     const timer=()=>{
       clearTimeout(timeout);
-      timeout=setTimeout(()=>{void api.close();},24500);
+      timeout=setTimeout(()=>{void api.close();},name==='STV'?40000:24500);
     };
     try{
       timer();
@@ -27,12 +27,22 @@ async function checkSources(){
       const index=p.book.chapters.findIndex(c=>!c.locked&&(name!=='STV'||c.url===url));
       status.position=index+1;
       if(index<0)continue;
-      started=await api.begin(p.id,index,index);
+      const following=p.book.chapters[index+1];
+      const pair=name==='STV'&&following&&!following.locked;
+      started=await api.begin(p.id,index,pair?index+1:index);
       timer();notice='';
       await api.step(started.id,index);
       const data=await api.take(started.id);
       status.received=data.length;
       status.characters=data[0]?.body.length||0;
+      if(pair){
+        timer();notice='';
+        await api.step(started.id,index+1);
+        const more=await api.take(started.id);
+        status.received=more.length;
+        status.nextCharacters=more[1]?.body.length||0;
+        status.different=more[0]?.digest!==more[1]?.digest;
+      }
     }catch(e){
       const reason=String(e.message);
       status.result=notice||(/ENOTFOUND|EAI_AGAIN|internet|network|ERR_|kết nối/i.test(reason)?'network':

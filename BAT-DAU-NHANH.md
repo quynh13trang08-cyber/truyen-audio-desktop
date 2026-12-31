@@ -13,7 +13,8 @@
 2. Kiểm tra tổng số mục, số bị thiếu, bị trùng hoặc có khóa. App chỉ tải nội dung công khai bạn có quyền sử dụng. Tải tuần tự để hạn chế dùng RAM. Nếu nguồn yêu cầu thao tác, cửa sổ trang gốc sẽ hiện ra. Kiểm tra tên miền trước khi tiếp tục.
 3. Bấm **Tạm dừng**, rồi **Tải tiếp** kể cả sau khi đóng và mở lại app. Chương đang tải có thể phải tải lại. Mỗi lần giữ một bộ tải dở trên máy. Bản sao ZIP chỉ chứa các truyện đã lưu vào thư viện.
 4. Nếu không tải được hết, có thể chọn **Lưu phần đã tải**. Mở **Thư viện → Cập nhật chương mới** ngay trên thẻ truyện để bổ sung mục còn thiếu. Giữ nguyên các tiêu đề chương khi chỉnh sửa để app nhận ra từng chương.
-5. Nếu website chỉ trả lời nhắc, yêu cầu xác minh hoặc không cho tải, app có thể phải dừng. Với chương riêng lẻ, dùng **Đường dẫn website → Dán nội dung chương và giữ URL nguồn**.
+5. Nếu Sáng Tác Việt chờ tải, mở **Mở cửa sổ nguồn**. Chọn **Tiếng Việt** khi có hộp thoại hoặc vào **Chọn ngôn ngữ** ở cuối trang. Khi cần, bấm **Nhấp vào để tải chương**. Với Dịch Tiếng Hoa, thực hiện xác minh trong cửa sổ nguồn khi trang yêu cầu.
+6. Nếu website chỉ trả lời nhắc hoặc không cung cấp nội dung, app có thể phải dừng. Với chương riêng lẻ, dùng **Đường dẫn website → Dán nội dung chương và giữ URL nguồn**.
 
 ## Khi máy chậm
 

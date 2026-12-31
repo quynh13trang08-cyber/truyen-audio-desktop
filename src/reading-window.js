@@ -3,6 +3,26 @@ const {bookSpec,accepts,chapterNumber}=require('./book-source');
 const {extractWebsiteChapter}=require('./web-import-utils');
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 
+// Handle only the language picker and the explicit chapter placeholder.
+// Never follow a sign-in, permission, payment or verification control.
+function stvAction(action){
+  const visible=e=>e.getClientRects().length>0 && !e.closest('[hidden],[aria-hidden="true"],[disabled]');
+  const label=e=>e.textContent.normalize('NFC').trim().replace(/\s+/g,' ');
+  const exact=(selector,name)=>Array.from(document.querySelectorAll(selector)).find(e=>visible(e)&&label(e)===name);
+  if(action==='select'){
+    const vi=exact('.modal-body .seloption','Tiếng Việt');
+    if(!vi||!Array.from(vi.closest('.modal-body').querySelectorAll('.seloption')).some(e=>label(e)==='English'))return false;
+    vi.click();return true;
+  }
+  const prompt=document.querySelector('#maincontent center');
+  if(!prompt||!visible(prompt)||!/^nhấp vào để tải chương[.…\s]*$/iu.test(label(prompt)))return false;
+  if(action==='load'){prompt.click();return true;}
+  if(action!=='menu')return false;
+  const link=exact('a','Chọn ngôn ngữ');
+  if(!link||link.getAttribute('href')?.trim()!=='javascript:showLangSelect()')return false;
+  link.click();return true;
+}
+
 // Runs in an isolated world in a sandboxed source window. No preload or app data.
 function snapshot(kind,source){
   const title=document.title,origin=location.origin;
@@ -16,10 +36,11 @@ function snapshot(kind,source){
     if(option&&choices.some(c=>c.textContent.trim()==='English'))return {language:true};
   }
   const box=document.querySelector('#content-container');
-  const active=box?.querySelector('.contentbox[id^="cld-"]');
-  if(active&&stv&&!list){
+  let active=null;
+  if(stv&&!list&&box?.querySelector('.contentbox[id^="cld-"]')){
     const ids=location.pathname.split('/').filter(Boolean).slice(-2);
-    if(active.id!=='cld-'+ids.join('-'))return {};
+    active=Array.from(box.querySelectorAll('.contentbox[id^="cld-"]')).find(n=>n.id==='cld-'+ids.join('-')&&n.getClientRects().length);
+    if(!active)return {};
   }
   const content=active||document.querySelector('#maincontent')||box;
   if(stv&&list&&!document.querySelector('#chaptercontainerinner a,.listchapitem,#chapterlist a[href*="/truyen/"]'))return {};
@@ -75,7 +96,7 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
     ses.removeAllListeners('will-download');
     ses.on('will-download',e=>e.preventDefault());
     const win=new BrowserWindow({show:false,width:940,height:760,autoHideMenuBar:true,title:'Nguồn truyện',
-      webPreferences:{partition,contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,webviewTag:false,allowRunningInsecureContent:false}});
+      webPreferences:{partition,backgroundThrottling:false,contextIsolation:true,sandbox:true,nodeIntegration:false,webSecurity:true,webviewTag:false,allowRunningInsecureContent:false}});
     viewer=win;
     const wc=win.webContents;
     wc.setWindowOpenHandler(()=>({action:'deny'}));
@@ -101,7 +122,8 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
       if(accepts(spec,following.href))destination=following.href;
     }
     nextChapter=null;
-    let attempted=false,requested=false,languageSelected=false;
+    let attempted=false,requested=false,languageSelected=false,menuOpened=false;
+    const act=action=>wc.executeJavaScriptInIsolatedWorld(1001,[{code:'('+stvAction.toString()+')('+JSON.stringify(action)+')'}]).catch(()=>false);
     const target=u.pathname.replace(/\/+$/,'');
     const t0=Date.now();
     let manual=false,last='',error='',ready=false,loadError='';
@@ -116,17 +138,6 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
         await pause(700);
         if(!current())break;
         if(!ready){if(loadError&&!wc.isLoading())throw Error('Không mở được trang nguồn. Hãy kiểm tra kết nối.');continue;}
-        if(spec.id==='stv'&&!languageSelected){
-          try{
-            const changed=await wc.executeJavaScriptInIsolatedWorld(1001,[{code:`(()=>{
-              const choices=Array.from(document.querySelectorAll('.modal-body .seloption'));
-              const option=choices.find(c=>c.textContent.trim()==='Tiếng Việt'&&c.getClientRects().length);
-              if(!option||!choices.some(c=>c.textContent.trim()==='English'))return false;
-              option.click();return true;
-            })()`}]);
-            if(changed){languageSelected=true;continue;}
-          }catch{continue;}
-        }
         if(jump){
           let here;
           try{here=new URL(wc.getURL());}catch{continue;}
@@ -135,6 +146,7 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
             if(!attempted){
               try{
                 const now=await wc.executeJavaScriptInIsolatedWorld(1001,[{code:menu}]);
+                if(now?.language&&!languageSelected){languageSelected=await act('select');continue;}
                 if(now?.html)attempted=await wc.executeJavaScriptInIsolatedWorld(1001,[{code:'('+openVisibleEntry.toString()+')('+JSON.stringify(jump)+','+JSON.stringify(entry.num)+','+JSON.stringify(spec.id)+')'}]);
               }catch{}
             }
@@ -148,12 +160,17 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
         let view;
         try{view=await wc.executeJavaScriptInIsolatedWorld(1001,[{code:script}]);}catch{continue;}
         if(!view||!current())continue;
-        if(view.needsClick&&!requested&&Date.now()-t0>4000){
-          requested=true;
-          await wc.executeJavaScriptInIsolatedWorld(1001,[{code:`(()=>{
-            const prompt=document.querySelector('#maincontent center');
-            if(prompt&&/^nhấp vào để tải chương/i.test(prompt.innerText.trim()))prompt.click();
-          })()`}]).catch(()=>{});
+        if(spec.id==='stv'&&!view.challenge){
+          if(view.language&&!languageSelected){
+            languageSelected=await act('select');
+            if(languageSelected)continue;
+          }
+          if(view.needsClick&&!requested&&Date.now()-t0>4000){
+            requested=await act('load');
+          }else if(view.needsClick&&!menuOpened&&!languageSelected&&Date.now()-t0>8500){
+            menuOpened=true;
+            if(await act('menu'))continue;
+          }
         }
         if(view.large)throw Error('Trang vượt giới hạn 8 MB.');
         if(view.html && view.origin===spec.origin && (jump?accepts(spec,view.url):new URL(view.url).pathname.replace(/\/+$/,'')===target)){
@@ -185,7 +202,9 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
         }
         if(!manual&&(view.challenge||Date.now()-t0>11500)){
           manual=true;
-          notify(view.challenge?'Nguồn yêu cầu xác minh. Hãy xác minh trong cửa sổ nguồn.':'Hãy mở nội dung trong cửa sổ nguồn nếu trang yêu cầu. App sẽ tự tiếp tục khi có chữ.');
+          notify(view.challenge?'Nguồn yêu cầu xác minh. Hãy xác minh trong cửa sổ nguồn.':
+            spec.id==='stv'?'Chờ Sáng Tác Việt. Trong cửa sổ nguồn, chọn Tiếng Việt nếu được hỏi hoặc bấm “Nhấp vào để tải chương”. App tự tiếp tục khi có chữ.':
+            'Hãy mở nội dung trong cửa sổ nguồn nếu trang yêu cầu. App sẽ tự tiếp tục khi có chữ.');
           show();
         }
       }
@@ -201,4 +220,4 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
   }
   return {close,show,read};
 }
-module.exports={createReadingWindow,snapshot};
+module.exports={createReadingWindow,snapshot,stvAction};

@@ -25,7 +25,30 @@ app.once('browser-window-created',(_e,win)=>{
       })()`,true);
       if(process.env.TA_LIVE_BOOKS==='1'){
         const check=require('./verify-sites.cjs');
-        stats.live=await win.webContents.executeJavaScript('('+check.toString()+')()',true);
+        const observed=new Set();
+        // Keep only flags and counts, never chapter text, URL parameters or cookies.
+        const poll=setInterval(async()=>{
+          for(const source of require('electron').BrowserWindow.getAllWindows()){
+            if(source===win||source.isDestroyed())continue;
+            try{
+              const wc=source.webContents;
+              if(new URL(wc.getURL()).origin!=='https://sangtacviet.com')continue;
+              const flags=await wc.executeJavaScriptInIsolatedWorld(1003,[{code:`(()=>{
+                const box=document.querySelector('#content-container');
+                return [
+                  document.visibilityState,document.readyState,!!document.querySelector('.modal-body .seloption'),
+                  !!document.querySelector('#maincontent center'),!!box?.querySelector('.contentbox'),
+                  (box?.innerText.length||0)>500,!!document.querySelector('#bookchapnameholder')?.textContent.trim().match(/21|22/),
+                  !!document.querySelector('a[href*="showLangSelect"]')
+                ];
+              })()`}]);
+              observed.add(JSON.stringify(flags));
+            }catch{}
+          }
+        },1500);
+        try{stats.live=await win.webContents.executeJavaScript('('+check.toString()+')()',true);}
+        finally{clearInterval(poll);}
+        stats.stvStates=Array.from(observed).map(s=>JSON.parse(s));
       }
       fs.writeFileSync(path.join(data,'qa-result.json'),JSON.stringify(stats));
       app.exit(0);

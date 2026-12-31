@@ -118,3 +118,29 @@ test('STV reads the translated content rather than its surrounding controls and 
   const r=extractWebsiteChapter('<span class="chapter-title">[21] Thứ 21 chương</span><div id="content-container"><div class="contentbox" id="cld-123-21"><span>'+body(21)+'</span><br><span>'+body(22)+'</span></div></div>',stv+'21/');
   assert.equal(r.content,body(21)+'\n\n'+body(22));assert.match(r.title,/21/);
 });
+
+test('STV picker accepts only the visible Vietnamese option or a known menu when a chapter is pending',()=>{
+  const {stvAction}=require('../src/reading-window');
+  const vm=require('node:vm');
+  const clicks=[];
+  function make(text,attr){
+    return {textContent:text,closest:sel=>sel==='.modal-body'?document:null,
+      getAttribute:()=>attr,getClientRects:()=>[{}],click:()=>clicks.push(text)};
+  }
+  const menu=make('Chọn ngôn ngữ','javascript:showLangSelect()');
+  const vi=make('Tiếng Việt'),en=make('English');
+  const prompt=make('Nhấp vào để tải chương...');
+  const document={querySelector:q=>q==='#maincontent center'?prompt:null,querySelectorAll:q=>q==='a'?[menu]:[vi,en]};
+  const act=action=>vm.runInNewContext('('+stvAction.toString()+')(action)',{document,action});
+  assert.equal(act('menu'),true);
+  assert.equal(act('select'),true);
+  assert.equal(act('load'),true);
+  assert.deepEqual(clicks,['Chọn ngôn ngữ','Tiếng Việt','Nhấp vào để tải chương...']);
+  menu.getAttribute=()=>'/dang-nhap';
+  assert.equal(act('menu'),false);
+  vi.getClientRects=()=>[];
+  assert.equal(act('select'),false);
+  prompt.textContent='Nhấp vào để tải chương trả phí';
+  assert.equal(act('load'),false);
+  assert.equal(clicks.length,3);
+});
