@@ -140,8 +140,13 @@ function inspectOrder(chapters,expected=0){
   let previous=0;
   for(const n of numbers){
     if(seen.has(n)&&duplicates.length<30)duplicates.push(n);
+    seen.add(n);
+  }
+  // A mislabeled duplicate must not make the previous hundred items look missing.
+  // Keep the actual catalog order intact for downloading and resuming.
+  for(const n of [...seen].sort((a,b)=>a-b)){
     if(n>previous+1 && gaps.length<30)gaps.push(previous+1===n-1?String(n-1):(previous+1)+'–'+(n-1));
-    seen.add(n);previous=n;
+    previous=n;
   }
   return {gaps,duplicates,locked:chapters.filter(x=>x.locked).length,missing:Math.max(0,expected-chapters.length)};
 }

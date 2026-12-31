@@ -144,3 +144,51 @@ test('STV picker accepts only the visible Vietnamese option or a known menu when
   assert.equal(act('load'),false);
   assert.equal(clicks.length,3);
 });
+
+test('Faloo 1122 rows: a later 478 must not flag existing 479 to 577 as missing',async()=>{
+  const {inspectOrder}=require('../src/book-source');
+  const rows=Array.from({length:1122},(_,i)=>({num:i===0?null:i===578?478:i}));
+  const info=inspectOrder(rows);
+  assert.deepEqual(info.gaps,['578']);assert.deepEqual(info.duplicates,[478]);
+  assert.equal(rows[2].num,2);assert.equal(rows[99].num,99);
+});
+test('Faloo resumes the original 1.6.0 range without changing keys, including links resolved on click',async t=>{
+  const base='https://sangtacviet.com/truyen/faloo/1/643050/';
+  const folder=await tmp(t);
+  const html='<h1>Thử nghiệm</h1>'+Array.from({length:100},(_,i)=>
+    '<a href="about:blank" class="listchapitem" '+(i>=58?'id="'+(i+1)+'"':'')+'>'+(i?'Chương '+i+': Mưa':'Lời mở đầu')+'</a>').join('');
+  const reader=async(url,kind,spec,c)=>kind==='catalog'?{url,html}:{url:base+(c.jump?c.num:c.num+1)+'/',html:wrap(c.num)};
+  const d=createDownloads(folder,reader,0);
+  const p=await d.scan(base);const j=await d.begin(p.id,2,99);
+  assert.equal(j.book.chapters[2].jump,'Chương 2: Mưa');
+  assert.equal(j.book.chapters[99].url,base+'100/');
+  j.book.info.gaps=['479–578'];
+  await fs.writeFile(path.join(folder,'pending.json'),JSON.stringify(j));
+  const a=createDownloads(folder,reader,0);const first=await a.resume();
+  assert.deepEqual(first.book.info.gaps,[]);
+  await a.step(j.id,2);
+  const b=createDownloads(folder,reader,0);const next=await b.resume();
+  assert.deepEqual(Object.keys(next.done),['2']);
+  for(let i=3;i<=99;i++)await b.step(j.id,i);
+  const rows=await b.take(j.id);
+  assert.equal(rows.length,98);assert.equal(rows[97].body,body(99));
+  assert.equal(gather(null,j.book,rows).webBook.items.length,98);
+});
+test('match STV translated chapter title with catalog, including decomposed Vietnamese accents',()=>{
+  const {sameEntryTitle}=require('../src/reading-window');
+  const e={num:2,label:'Chương 2: Xuyên qua cùng ngày liền bật hack!'};
+  assert.ok(sameEntryTitle({title:'Thứ 2 chương Xuyên qua cùng ngày liền bật hack!'.normalize('NFD')},e));
+  assert.equal(sameEntryTitle({title:'Thứ 3 chương Khác'},e),false);
+});
+test('STV presses a real catalog control, refuses shifted targets and different origins',async()=>{
+  const {pressReaderControl}=require('../src/reading-window');
+  const clicks=[];let shift=false,x=70;
+  const wc={getURL:()=>stv,focus(){},executeJavaScriptInIsolatedWorld:async()=>({x:shift?++x:x,y:88}),
+    sendInputEvent:event=>clicks.push(event.type)};
+  const win={webContents:wc,isVisible:()=>true};
+  const press=()=>pressReaderControl(win,'entry','Chương 2',new URL(stv).origin,()=>true);
+  assert.equal(await press(),true);
+  assert.deepEqual(clicks,['mouseMove','mouseDown','mouseUp']);
+  shift=true;clicks.length=0;assert.equal(await press(),false);assert.deepEqual(clicks,['mouseMove']);
+  wc.getURL=()=>'https://example.org/';clicks.length=0;assert.equal(await press(),false);assert.equal(clicks.length,0);
+});

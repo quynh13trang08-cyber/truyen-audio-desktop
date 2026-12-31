@@ -1,9 +1,9 @@
-# Truyện Audio Desktop 1.6.0 cho máy ít RAM
+# Truyện Audio Desktop 1.6.1 cho máy ít RAM
 
 ## Cài và nghe
 
 1. Trong bản cũ, vào **Cài đặt → Xuất dữ liệu**, chọn ZIP và TXT rồi xuất ra thư mục riêng. Đóng ứng dụng.
-2. Mở **Truyen-Audio-Setup-1.6.0.exe**. Nếu tải ZIP trên GitHub thì giải nén trước. Bản Portable có thể chạy trực tiếp.
+2. Mở **Truyen-Audio-Setup-1.6.1.exe**. Nếu tải ZIP trên GitHub thì giải nén trước. Bản Portable có thể chạy trực tiếp.
 3. Mở truyện, chọn chương và bấm **Phát** một lần. Ứng dụng giữ giọng đã chọn trên 1.5.4. Chọn phiên bản tự nhiên hoặc một giọng nữ khác ở mục **Giọng đọc** nếu thích.
 4. Để đọc qua nhiều chương, bật **Cài đặt → Tự động chuyển chương** và tắt hẹn giờ. **Nghe thử 3 câu** chỉ dùng để kiểm tra chất giọng và đo tốc độ.
 
@@ -32,3 +32,9 @@ Hai bản EXE dùng chung thư mục dữ liệu Truyện Audio trong hồ sơ W
 - Khôi phục từ ZIP trong Cài đặt hoặc ngay trên màn hình phục hồi. Gộp giữ thư viện hiện tại, bỏ qua bản trùng tên và nội dung. Thay thế sử dụng toàn bộ dữ liệu trong ZIP.
 - Để quay lại sau khi khôi phục, chọn bản theo thời gian ở mục **Quay lại thư viện trước khi khôi phục**. Các bản trước khôi phục được lưu riêng trong thư mục recovery.
 - Khi bổ sung tệp có nhiều quyển, hãy kiểm tra tên quyển và danh sách chương dự kiến trước khi đồng ý.
+
+## Tiếp tục một lượt tải Sáng Tác Việt từ 1.6.0
+
+- Vào **Thêm truyện → Tải cả bộ → Tải tiếp**. Ứng dụng giữ các mục đã nhận, không cần bỏ lượt tải cũ.
+- Một số chương chỉ có đường dẫn sau khi nhấn mục lục. Nếu cửa sổ nguồn mở ra, để trang tải và chọn đúng tên chương khi có thông báo. Không đóng cửa sổ này trong khi tải.
+- **Từ mục** và **Đến mục** theo thứ tự của trang, kể cả lời mở đầu. Cảnh báo về số in trong tiêu đề áp dụng cho toàn bộ mục lục. App giữ nguyên thứ tự và tên gốc kể cả khi nguồn ghi trùng số.

@@ -6,7 +6,7 @@ const data=process.argv[2];
 app.setPath('userData',data);
 app.commandLine.appendSwitch('mute-audio');
 app.disableHardwareAcceleration();
-setTimeout(()=>{console.error('Timed out waiting for voice'); app.exit(2);},process.env.TA_LIVE_BOOKS==='1'?330000:125000);
+setTimeout(()=>{console.error('Timed out waiting for voice'); app.exit(2);},process.env.TA_LIVE_BOOKS==='1'?470000:125000);
 app.once('browser-window-created',(_e,win)=>{
   win.webContents.on('console-message',(_e,details)=>{
     if (details?.level==='error') console.error(details.message?.slice(0,280));
@@ -36,9 +36,9 @@ app.once('browser-window-created',(_e,win)=>{
               const flags=await wc.executeJavaScriptInIsolatedWorld(1003,[{code:`(()=>{
                 const box=document.querySelector('#content-container');
                 return [
-                  document.visibilityState,document.readyState,!!document.querySelector('.modal-body .seloption'),
+                  location.pathname.split('/')[2],document.visibilityState,document.readyState,!!document.querySelector('.modal-body .seloption'),
                   !!document.querySelector('#maincontent center'),!!box?.querySelector('.contentbox'),
-                  (box?.innerText.length||0)>500,!!document.querySelector('#bookchapnameholder')?.textContent.trim().match(/21|22/),
+                  (box?.innerText.length||0)>500,!!document.querySelector('#bookchapnameholder')?.textContent.trim().match(/\\d/),
                   !!document.querySelector('a[href*="showLangSelect"]')
                 ];
               })()`}]);

@@ -16,7 +16,7 @@ const live=mode==='package'&&requested;
 try {
   const r=spawnSync(exe,[path.join(__dirname,'smoke-app.cjs'),data,mode],{
     env:{...process.env,TA_VOICE_QA:'1',TA_LIVE_BOOKS:live?'1':'0'},
-    encoding:'utf8',timeout:live?355000:145000,windowsHide:true
+    encoding:'utf8',timeout:live?490000:145000,windowsHide:true
   });
   const info=path.join(data,'qa-result.json');
   if (!fs.existsSync(info) || r.status!==0) {

@@ -56,7 +56,7 @@ function initBookUI(){
     if(info.gaps.length)alerts.push('Có thể thiếu số chương '+info.gaps.join(', ')+'.');
     if(info.duplicates.length)alerts.push('Trùng số chương '+info.duplicates.join(', ')+'.');
     if(info.locked)alerts.push(info.locked+' chương có khóa sẽ được bỏ qua.');
-    $('bookWarning').textContent=alerts.join('\n');
+    $('bookWarning').textContent=alerts.length?'Toàn bộ mục lục · '+alerts.join(' '):'';
     $('bookUrl').value=book.url;
     $('bookName').textContent=book.title;
     $('bookSummary').textContent=book.chapters.length+' mục · '+new URL(book.url).hostname+(existing?' · Đã lưu '+indexMap.size+' chương trong thư viện':'');

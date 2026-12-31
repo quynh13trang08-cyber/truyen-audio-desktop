@@ -3,7 +3,7 @@ const fs=require('node:fs/promises');
 const path=require('node:path');
 const {createHash,randomUUID}=require('node:crypto');
 const {atomicWrite}=require('./library-store');
-const {discover,bookSpec,accepts,canonical}=require('./book-source');
+const {discover,bookSpec,accepts,canonical,inspectOrder}=require('./book-source');
 const {extractWebsiteChapter}=require('./web-import-utils');
 const MAX_BOOK=36*1024*1024;
 const hash=s=>createHash('sha256').update(s).digest('hex');
@@ -41,6 +41,7 @@ function createDownloads(directory,reader,delay=1300){
     if(!/^[a-f0-9-]{36}$/.test(j.id)||!Array.isArray(j.book?.chapters)||j.first<0||j.first>j.last||!Number.isSafeInteger(j.first)||!Number.isSafeInteger(j.last)||j.last>=j.book.chapters.length)throw Error('Tệp tải dở không hợp lệ.');
     const spec=bookSpec(j.book.url);
     if(j.book.chapters.some(c=>c.jump?(!spec.dynamic||!c.url.startsWith(spec.url+'#item-')):!accepts(spec,canonical(c.url))))throw Error('Địa chỉ chương không thuộc truyện.');
+    j.book.info=inspectOrder(j.book.chapters,j.book.expected);
     j.done={};j.size=0;
     for(const name of await fs.readdir(folder(j))){
       if(!/^\d+\.txt$/.test(name))continue;

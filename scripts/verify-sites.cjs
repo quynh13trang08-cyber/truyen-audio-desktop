@@ -4,7 +4,7 @@
 async function checkSources(){
   const api=window.audioAPI.books;
   const cases=[
-    ['DTH','https://dichtienghoa.net/truyen/3303'],
+    ['FALOO','https://sangtacviet.com/truyen/faloo/1/643050/'],
     ['STV','https://sangtacviet.com/truyen/jjwxc/1/8725299/21/'],
     ['TAT','https://truclamtruyen.com/truyen/tat-den']
   ];
@@ -17,13 +17,33 @@ async function checkSources(){
     const status=results[name]={};
     const timer=()=>{
       clearTimeout(timeout);
-      timeout=setTimeout(()=>{void api.close();},name==='STV'?40000:24500);
+      timeout=setTimeout(()=>{void api.close();},name==='FALOO'?42000:name==='STV'?35000:24500);
     };
     try{
       timer();
       const p=await api.scan(url);
       status.list=p.book.chapters.length;
       status.locked=p.book.info.locked;
+      if(name==='FALOO'){
+        const list=p.book.chapters;
+        status.first=list[2]?.num;status.last=list[99]?.num;
+        status.gaps=p.book.info.gaps;status.repeated=p.book.info.duplicates;
+        status.placeholder=!!list[2]?.jump;
+        if(status.first!==2||status.last!==99){status.result='list changed';continue;}
+        started=await api.begin(p.id,2,99);
+        status.samples=[];
+        for(const i of [2,3,99]){
+          if(list[i].locked)continue;
+          timer();notice='';
+          status.position=i+1;
+          await api.step(started.id,i);
+          const all=await api.take(started.id);
+          const row=all.find(r=>r.i===i);
+          status.samples.push([i+1,row?.body.length||0]);
+          status.unique=new Set(all.map(v=>v.digest)).size;
+        }
+        continue;
+      }
       const index=p.book.chapters.findIndex(c=>!c.locked&&(name!=='STV'||c.url===url));
       status.position=index+1;
       if(index<0)continue;
@@ -45,7 +65,7 @@ async function checkSources(){
       }
     }catch(e){
       const reason=String(e.message);
-      status.result=notice||(/ENOTFOUND|EAI_AGAIN|internet|network|ERR_|kết nối/i.test(reason)?'network':
+      status.result=/tên miền khác|Sai nguồn/.test(reason)?"origin":/liên kết chương/i.test(reason)?"link":/Tên chương không/.test(reason)?"wrong title":notice||(/ENOTFOUND|EAI_AGAIN|internet|network|ERR_|kết nối/i.test(reason)?'network':
         reason.match(/HTTP \d+/)?.[0]||(/đóng cửa sổ/.test(reason)?'timeout':'no-content'));
     }finally{
       clearTimeout(timeout);await api.close();
