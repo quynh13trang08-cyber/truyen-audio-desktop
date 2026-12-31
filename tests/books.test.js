@@ -192,3 +192,10 @@ test('STV presses a real catalog control, refuses shifted targets and different 
   shift=true;clicks.length=0;assert.equal(await press(),false);assert.deepEqual(clicks,['mouseMove']);
   wc.getURL=()=>'https://example.org/';clicks.length=0;assert.equal(await press(),false);assert.equal(clicks.length,0);
 });
+test('ignore transient STV zero and stale next links, allow the actual nonconsecutive ID',()=>{
+  const {readerNext}=require('../src/reading-window');
+  const base='https://sangtacviet.com/truyen/faloo/1/643050/';
+  const next=href=>readerNext(bookSpec(base),base+'56/',href);
+  for(const url of ['about:blank',base+'0/',base+'56/?view=1',base.replace('643050','643051')+'58/','https://other.test/58/'])assert.equal(next(url),null);
+  assert.equal(next(base+'58/'),base+'58/');
+});

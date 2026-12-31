@@ -1,10 +1,11 @@
 'use strict';
 // Optional network check in the temporary Windows smoke profile. No account,
 // challenge solving, or automatic retries. Only aggregate counts enter logs.
-async function checkSources(){
+async function checkSources(falooOnly=false){
   const api=window.audioAPI.books;
   const cases=[
     ['FALOO','https://sangtacviet.com/truyen/faloo/1/643050/'],
+    ['DTH','https://dichtienghoa.net/truyen/3303'],
     ['STV','https://sangtacviet.com/truyen/jjwxc/1/8725299/21/'],
     ['TAT','https://truclamtruyen.com/truyen/tat-den']
   ];
@@ -12,6 +13,7 @@ async function checkSources(){
   let notice='';
   window.audioAPI.onBookNotice(message=>{notice=message.includes('xác minh')?'verification':'waiting';});
   for(const [name,url] of cases){
+    if(falooOnly&&name!=='FALOO')continue;
     let started,timeout;
     notice='';
     const status=results[name]={};
@@ -32,7 +34,7 @@ async function checkSources(){
         if(status.first!==2||status.last!==99){status.result='list changed';continue;}
         started=await api.begin(p.id,2,99);
         status.samples=[];
-        for(const i of [2,3,99]){
+        for(const i of [2,3,56,57,58,99]){
           if(list[i].locked)continue;
           timer();notice='';
           status.position=i+1;

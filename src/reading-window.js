@@ -116,6 +116,17 @@ function sameEntryTitle(result,entry){
   if(n!==null&&Number.isInteger(entry.num))return n===entry.num;
   return !!title&&title.includes(norm(entry.label).slice(0,25));
 }
+function readerNext(spec,from,href){
+  // The "next" link can temporarily point to chapter zero even after
+  // the chapter body is already visible. Use the catalog in that case.
+  try{
+    const u=new URL(href);
+    if(!accepts(spec,u.href)||u.username||u.password)return null;
+    const path=u.pathname.replace(/\/+$/,'');
+    if(path===new URL(from).pathname.replace(/\/+$/,'')||path.endsWith('/0'))return null;
+    return u.href;
+  }catch{return null;}
+}
 
 // Only use the link and the text that the website exposes to the reader.
 function openVisibleEntry(label,number,source){
@@ -179,6 +190,7 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
     }
     nextChapter=null;
     let attempted=false,requested=false,languageSelected=false,menuOpened=false,recovered=false;
+    let followingHint=jump&&destination!==u.href;
     let landedAt=0;
     const press=(action,label='')=>pressReaderControl(win,action,label,spec.origin,current).catch(()=>false);
     const act=action=>wc.executeJavaScriptInIsolatedWorld(1001,[{code:'('+stvAction.toString()+')('+JSON.stringify(action)+')'}]).catch(()=>false);
@@ -187,8 +199,13 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
     let manual=false,last='',error='',ready=false,loadError='';
     const current=()=>token===stop&&!win.isDestroyed()&&!wc.isDestroyed();
     const onReady=()=>{ready=true;};
-    wc.once('dom-ready',onReady);
-    wc.loadURL(destination).catch(e=>{loadError=e.message;});
+    function navigate(address){
+      ready=false;loadError='';attempted=false;languageSelected=false;
+      requested=false;menuOpened=false;landedAt=0;last='';error='';
+      wc.once('dom-ready',onReady);
+      wc.loadURL(address).catch(e=>{loadError=e.message;});
+    }
+    navigate(destination);
     const menu='('+snapshot.toString()+')("catalog",'+JSON.stringify(spec.id)+')';
     const script='('+snapshot.toString()+')('+JSON.stringify(kind)+','+JSON.stringify(spec.id)+')';
     try{
@@ -202,9 +219,7 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
           if(here.href==='about:blank'){
             if(wc.isLoading())continue;
             if(!recovered){
-              recovered=true;attempted=false;ready=false;loadError='';languageSelected=false;
-              wc.once('dom-ready',onReady);
-              wc.loadURL(spec.url).catch(e=>{loadError=e.message;});
+              recovered=true;followingHint=false;navigate(spec.url);
               continue;
             }
             throw Error('Liên kết chương vẫn đang trống. Hãy chọn Tải tiếp để mở lại mục lục.');
@@ -249,12 +264,18 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
             if(kind==='chapter'){
               const result=extractWebsiteChapter(view.html,view.url);
               if(jump&&!sameEntryTitle(result,entry)){
+                if(followingHint&&current()){
+                  followingHint=false;
+                  navigate(spec.url);
+                  continue;
+                }
                 throw Error('Tên chương không khớp với mục đã chọn. Đã dừng để tránh lưu nhầm.');
               }
               if(result.content===last){
                 if(jump&&spec.id==='stv'&&Number.isInteger(entry.num)){
                   const href=await wc.executeJavaScriptInIsolatedWorld(1001,[{code:"document.querySelector('#navnexttop[href]')?.href || ''"}]);
-                  if(href&&href!==view.url&&accepts(spec,href))nextChapter={index:entry.num+1,book:spec.url,href};
+                  const next=readerNext(spec,view.url,href);
+                  if(next)nextChapter={index:entry.num+1,book:spec.url,href:next};
                 }
                 return view;
               }
@@ -291,4 +312,4 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
   }
   return {close,show,read};
 }
-module.exports={createReadingWindow,snapshot,stvAction,readerPoint,pressReaderControl,sameEntryTitle};
+module.exports={createReadingWindow,snapshot,stvAction,readerPoint,pressReaderControl,sameEntryTitle,readerNext};

@@ -6,7 +6,7 @@ const data=process.argv[2];
 app.setPath('userData',data);
 app.commandLine.appendSwitch('mute-audio');
 app.disableHardwareAcceleration();
-setTimeout(()=>{console.error('Timed out waiting for voice'); app.exit(2);},process.env.TA_LIVE_BOOKS==='1'?470000:125000);
+setTimeout(()=>{console.error('Timed out waiting for voice'); app.exit(2);},process.env.TA_LIVE_BOOKS==='1'?655000:125000);
 app.once('browser-window-created',(_e,win)=>{
   win.webContents.on('console-message',(_e,details)=>{
     if (details?.level==='error') console.error(details.message?.slice(0,280));
@@ -46,7 +46,7 @@ app.once('browser-window-created',(_e,win)=>{
             }catch{}
           }
         },1500);
-        try{stats.live=await win.webContents.executeJavaScript('('+check.toString()+')()',true);}
+        try{stats.live=await win.webContents.executeJavaScript('('+check.toString()+')('+(process.env.TA_FALOO_QA==='1')+')',true);}
         finally{clearInterval(poll);}
         stats.stvStates=Array.from(observed).map(s=>JSON.parse(s));
       }
