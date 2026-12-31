@@ -1,0 +1,55 @@
+'use strict';
+// Standalone Electron utility process. One model, one CPU thread, no text or audio files.
+const fs = require('node:fs');
+const path = require('node:path');
+let tts;
+
+function encodeWav(samples, sampleRate) {
+  if (!Number.isInteger(sampleRate) || sampleRate < 8000 || sampleRate > 48000 ||
+      !samples?.length || samples.length > 90 * sampleRate) {
+    throw Error('Âm thanh trống hoặc quá dài. Hãy thử một đoạn ngắn hơn.');
+  }
+  const b = Buffer.alloc(44 + samples.length * 2);
+  b.write('RIFF'); b.writeUInt32LE(b.length-8, 4); b.write('WAVEfmt ', 8);
+  b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(sampleRate, 24); b.writeUInt32LE(sampleRate*2, 28);
+  b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
+  b.write('data', 36); b.writeUInt32LE(b.length-44, 40);
+  let peak=0;
+  for (let i=0;i<samples.length;i++) {
+    const n=Math.max(-32768,Math.min(32767,Math.round(samples[i]*32767)));
+    if (!Number.isFinite(n)) throw Error('Dữ liệu giọng đọc lỗi.');
+    peak=Math.max(peak,Math.abs(n));
+    b.writeInt16LE(n,44+i*2);
+  }
+  if (peak < 3) throw Error('Đoạn này không tạo được lời đọc.');
+  return b;
+}
+function generate(text) {
+  const started = Date.now();
+  if (!tts) {
+    const runtime = require('./lib/sherpa-onnx.js');
+    runtime.setExternalBufferEnabled?.(false);
+    for (const name of ['model.onnx','tokens.txt','lexicon-vi.txt','vietnamese_tn.fst']) {
+      fs.accessSync(path.join(__dirname,name));
+    }
+    tts = new runtime.OfflineTts({
+      model:{vits:{model:'./model.onnx',tokens:'./tokens.txt',lexicon:'./lexicon-vi.txt'},
+             provider:'cpu',numThreads:1,debug:false},
+      maxNumSentences:1,ruleFsts:'./vietnamese_tn.fst'
+    });
+  }
+  const ready = Date.now();
+  const {samples,sampleRate} = tts.generate({text, generationConfig:{sid:0,speed:1,silenceScale:0.4}});
+  const wav = encodeWav(samples,sampleRate);
+  return { wav: new Uint8Array(wav.buffer, wav.byteOffset, wav.length),
+    duration: samples.length/sampleRate, loadMs: ready-started, elapsedMs:Date.now()-ready,
+    rssMiB:Math.round(process.memoryUsage().rss/1048576) };
+}
+if (process.parentPort) {
+  process.parentPort.on('message', ({data})=>{
+    try { process.parentPort.postMessage({id:data.id,result:generate(data.text)}); }
+    catch (e) { console.error('Offline voice:',e.message); process.parentPort.postMessage({id:data.id,error:true}); }
+  });
+}
+module.exports={encodeWav};

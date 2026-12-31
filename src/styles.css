@@ -77,3 +77,22 @@
 .chapter-heading-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.chapter-heading-actions button:disabled{opacity:.4;cursor:not-allowed}
 
 #webImportMode,#webSelector{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--panel2);color:var(--text);font:inherit;font-size:12px}#source-url .field-label{margin-top:14px}#webSelectorGroup[hidden],#webPreviewGroup[hidden]{display:none}#webPreviewInfo{overflow-wrap:anywhere;margin:0 0 8px}#webPreview{min-height:250px}
+
+/* Compact offline reader controls */
+.offline-voice{margin:18px 0 12px;padding:16px;border-radius:14px;border:1px solid var(--line);background:var(--panel2)}
+.offline-heading,.offline-controls{display:flex;flex-wrap:wrap;align-items:center;gap:9px}
+.offline-heading{justify-content:space-between;margin-bottom:8px}
+.offline-heading h3{margin:0}
+.offline-heading span{font-size:11px;font-weight:600;border-radius:14px;padding:5px 10px;color:#9ce8d1;background:#193e38}
+.offline-controls{margin-top:14px}
+.offline-controls button:disabled{cursor:default;opacity:.65}
+#offlineMemory,#offlineReport,#offlineNow{font-size:12px;line-height:1.5;overflow-wrap:anywhere;margin:10px 0 0}
+#offlineMemory{color:var(--muted)}
+#offlineMemory.low{color:#efbd6c}
+.light #offlineMemory.low{color:#885515}
+#offlineNow{font-size:11px;color:#94ddb9}
+.light #offlineNow{color:#186b52}
+#googleOptions summary{cursor:pointer;font-size:13px;font-weight:600}
+#googleOptions[open] summary{margin-bottom:14px}
+#googleOptions:not([open]){display:block}
+@media(max-width:1100px){.main-area{padding-bottom:90px}}

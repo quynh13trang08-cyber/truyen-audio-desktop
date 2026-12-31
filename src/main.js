@@ -1,8 +1,18 @@
 const { app, BrowserWindow, ipcMain, dialog, net, safeStorage, shell } = require('electron');
+const path = require('node:path');
 const http = require('node:http');
+const { utilityProcess } = require('electron');
+const { createVoiceService } = require('./voice-service');
+const offlineVoice = createVoiceService(
+  path.join(path.basename(path.dirname(__dirname)) === 'app.asar' ? path.resolve(__dirname,'..','..') : path.dirname(__dirname), 'voice-vi'),
+  (...args) => utilityProcess.fork(...args)
+);
+ipcMain.handle('offline:status', () => offlineVoice.status());
+ipcMain.handle('offline:read', (_event,text) => offlineVoice.speak(text));
+ipcMain.handle('offline:release', () => offlineVoice.stop());
+app.on('before-quit', () => offlineVoice.stop());
 const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
-const path = require('node:path');
 const zlib = require('node:zlib');
 const { extractWebsiteChapter, sourceProfile } = require('./web-import-utils');
 const { lookup } = require('node:dns/promises');
@@ -35,6 +45,7 @@ function createWindow() {
   });
 
   const win = mainWindow;
+  win.on('closed', () => offlineVoice.stop());
   let closing = false, allowClose = false;
   win.on('close', event => {
     if (allowClose || win.webContents.isDestroyed()) return;
@@ -354,7 +365,7 @@ async function getGoogleAccessToken() {
   return credentials.accessToken;
 }
 
-async function googleSynthesize({ text, engine, voice, rate }) {
+async function googleSynthesize({ text, engine, voice, rate }, testOnly = false) {
   const cleanText = String(text || '').trim();
   if (!cleanText) throw new Error('Không có nội dung để chuyển thành giọng nói.');
   if (cleanText.length > 4500) throw new Error('Đoạn văn quá dài. Hãy chia nhỏ nội dung trước khi gửi.');
@@ -366,7 +377,7 @@ async function googleSynthesize({ text, engine, voice, rate }) {
     : /^vi-VN-(Standard|Wavenet|Neural2)-[A-D]$/.test(selectedVoice);
   if (!validVoice) throw new Error('Giọng đọc đã chọn không hợp lệ.');
   const cacheFile = ttsCacheFile(cleanText, engine, selectedVoice, rate);
-  const cached = await cache().read(cacheFile);
+  const cached = testOnly ? null : await cache().read(cacheFile);
   if (cached) return cached.toString('base64');
   const credentials = await readTtsCredentials();
   const accessToken = await getGoogleAccessToken();
@@ -389,7 +400,7 @@ async function googleSynthesize({ text, engine, voice, rate }) {
     throw new Error(message);
   }
   if (!payload.audioContent) throw new Error('Google không trả về dữ liệu âm thanh.');
-  await cache().write(cacheFile, Buffer.from(payload.audioContent, 'base64')).catch(error => console.warn('Audio cache:', error.message));
+  if (!testOnly) await cache().write(cacheFile, Buffer.from(payload.audioContent, 'base64')).catch(error => console.warn('Audio cache:', error.message));
   return payload.audioContent;
 }
 
@@ -405,7 +416,7 @@ ipcMain.handle('tts:clear-key', async () => {
   return { configured: false };
 });
 ipcMain.handle('tts:test-key', async () => {
-  await googleSynthesize({ text: 'Xin chào, đây là giọng đọc thử của Truyện Audio.', engine: 'google-standard', voice: 'vi-VN-Standard-A', rate: 1 });
+  await googleSynthesize({ text: 'Xin chào, đây là giọng đọc thử của Truyện Audio.', engine: 'google-standard', voice: 'vi-VN-Standard-A', rate: 1 }, true);
   return { success: true };
 });
 ipcMain.handle('tts:synthesize', async (_event, options) => {
@@ -474,7 +485,7 @@ ipcMain.handle('web:import', async (_event, rawUrl, options) => {
       if (profile.isListing) throw new Error('Hãy mở một chương cụ thể trên ' + profile.name + ' rồi sao chép URL chương.');
       response = await net.fetch(url.toString(), {
         method: 'GET', redirect: 'manual', credentials: 'omit', signal: controller.signal,
-        headers: { 'User-Agent': 'TruyenAudioDesktop/1.5.2', 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'vi,en;q=0.8' }
+        headers: { 'User-Agent': 'TruyenAudioDesktop/1.5.3', 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'vi,en;q=0.8' }
       });
       if (![301,302,303,307,308].includes(response.status)) break;
       const location = response.headers.get('location');

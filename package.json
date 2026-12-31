@@ -1,7 +1,7 @@
 {
   "name": "truyen-audio-desktop",
-  "version": "1.5.2",
-  "description": "Ung dung nghe truyen Windows voi Google Cloud Text-to-Speech",
+  "version": "1.5.3",
+  "description": "Truyện Audio cho Windows, giọng AI tiếng Việt ngoại tuyến trên CPU",
   "main": "src/main.js",
   "author": "Truyen Audio",
   "license": "MIT",
@@ -9,14 +9,17 @@
     "start": "electron .",
     "dist:win": "electron-builder --win nsis portable",
     "test": "node --test",
-    "predist:win": "npm test"
+    "predist:win": "npm test && npm run voice:prepare",
+    "voice:prepare": "node scripts/prepare-voice.cjs",
+    "postdist:win": "node scripts/check-dist.cjs"
   },
   "dependencies": {
     "cheerio": "^1.0.0"
   },
   "devDependencies": {
     "electron": "45.2.3",
-    "electron-builder": "26.18.0"
+    "electron-builder": "26.18.0",
+    "sherpa-onnx-node": "2.0.4"
   },
   "build": {
     "appId": "vn.truyenaudio.desktop",
@@ -45,6 +48,15 @@
     },
     "portable": {
       "artifactName": "Truyen-Audio-Portable-${version}.${ext}"
-    }
+    },
+    "extraResources": [
+      {
+        "from": "voice-vi",
+        "to": "voice-vi",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ]
   }
 }

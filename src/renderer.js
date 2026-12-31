@@ -11,6 +11,68 @@ const state = {
   chapterTimer: null, awaitingQueue: false, sleepTimerTimeout: null, sleepTimerEndChapter: false, playQueue: [], editorTarget: null, ruleEditIndex: null
 };
 
+const offline = createOfflinePlayer(window.audioAPI);
+const isOfflineAI = () => state.settings.engine === 'piper';
+const chunkSize = () => isOfflineAI() ? 165 : (state.settings.engine === 'windows' ? 230 : 1000);
+let preview=null;
+function displayMemory(info) {
+  const label=$('offlineMemory');
+  if (!info || !label) return;
+  const low=info.freeMiB<384;
+  label.textContent='RAM khả dụng: '+info.freeMiB+' MiB / '+info.totalMiB+' MiB.'
+    +(low?' Bộ nhớ thấp, hãy tắt bớt ứng dụng trước khi nghe.':'');
+  label.classList.toggle('low',low);
+}
+async function refreshOffline() {
+  try {
+    const info=await window.audioAPI.offlineStatus();
+    displayMemory(info);
+    if (!info.installed) {
+      $('offlineReport').textContent='Không tìm thấy gói giọng. Hãy dùng bộ cài kèm AI Việt.';
+      $('tryOffline').disabled=$('chooseOffline').disabled=true;
+    }
+  } catch { $('offlineReport').textContent='Không kiểm tra được bộ đọc.'; }
+}
+function stopPreview() {
+  if (!preview) return;
+  const audio=preview;
+  preview=null;
+  audio.onended=audio.onerror=null;
+  audio.pause();audio.removeAttribute('src');audio.load();
+  offline.clear();
+  $('tryOffline').textContent='Nghe thử và đo tốc độ';
+  if ($('offlineReport').textContent.startsWith('Đang tạo')) $('offlineReport').textContent='Đã dừng nghe thử.';
+}
+async function tryOffline() {
+  if (preview) {stopPreview(); return;}
+  stopSpeech(true);
+  const audio=preview=new Audio();
+  $('tryOffline').textContent='Dừng nghe thử';
+  const label=$('offlineReport');
+  label.textContent='Đang tạo giọng trên máy…';
+  try {
+    const result=await window.audioAPI.offlineRead('Xin chào, đây là giọng đọc tiếng Việt trên máy của bạn. Ngoài hiên, làn gió khẽ lay cành trúc. Một ngày mới bắt đầu.');
+    if (preview!==audio) return;
+    displayMemory(result);
+    const elapsed=result.elapsedMs/1000;
+    const speed=Number(state.settings.rate)||1;
+    label.textContent='Tạo '+result.duration.toFixed(1)+' giây lời đọc trong '+elapsed.toFixed(2)
+      +' giây, nạp giọng '+(result.loadMs/1000).toFixed(2)+' giây. Bộ đọc dùng khoảng '+result.rssMiB
+      +' MiB RAM. '+(elapsed*speed<result.duration*0.85?'Mẫu này theo kịp tốc độ '+speed+'×.':'Nên giảm tốc độ hoặc dùng giọng Windows.');
+    audio.onended=()=>{if (preview===audio) stopPreview();};
+    audio.onerror=()=>{if (preview===audio){label.textContent='Không phát được giọng mẫu.';stopPreview();}};
+    audio.src=offline.source(result);
+    await audio.play();
+  } catch (e) {
+    if (preview!==audio) return;
+    label.textContent=e.message;stopPreview();
+  }
+}
+function offlineStatus(message) {
+  $('offlineNow').hidden=!message;
+  $('offlineNow').textContent=message;
+}
+
 const viewTitles = {
   library: ['THƯ VIỆN CỦA BẠN', 'Thư viện truyện'],
   chapters: ['DANH SÁCH CHƯƠNG', 'Chọn chương'],
@@ -72,6 +134,10 @@ window.audioAPI.onFlushRequest(async () => {
 
 function showView(view) {
   if (!viewTitles[view]) return;
+  if (view!=='settings') stopPreview();
+  if (view==='listen' && activeStory()) renderReadingContent(activeStory(),state.selectedChapterIndex);
+  if (view==='settings') refreshOffline();
+  if (view==='library') renderLibrary();
   state.activeView = view;
   document.querySelectorAll('.view').forEach(node => node.classList.remove('active'));
   $(`view-${view}`).classList.add('active');
@@ -385,7 +451,7 @@ function continueFromSavedPosition() {
   state.position = Math.max(0, Math.min(Number(story.progress) || 0, story.content.length));
   state.chapters = findChapters(story.content);
   state.selectedChapterIndex = PlayerUtils.chapterIndexAt(state.chapters, state.position);
-  state.chunks = splitIntoChunks(story.content, state.settings.engine === 'windows' ? 230 : 1000, chapterBoundaries());
+  state.chunks = splitIntoChunks(story.content, chunkSize(), chapterBoundaries());
   renderChapters();
   renderReadingContent(story, state.selectedChapterIndex);
   updateProgress();
@@ -399,7 +465,7 @@ function openSelectedChapter(index) {
   const range = PlayerUtils.chapterRange(state.chapters, index, story.content.length);
   state.selectedChapterIndex = index;
   state.position = range.start;
-  state.chunks = splitIntoChunks(story.content, state.settings.engine === 'windows' ? 230 : 1000, chapterBoundaries());
+  state.chunks = splitIntoChunks(story.content, chunkSize(), chapterBoundaries());
   story.progress = state.position;
   $('nowTitle').textContent = story.title;
   $('nowMeta').textContent = `${range.title} · ${wordCount(story.content.slice(range.start, range.end)).toLocaleString('vi-VN')} từ`;
@@ -451,12 +517,13 @@ function startNextQueuedChapter() {
     if (!story) continue;
     state.activeId = story.id;
     state.chapters = findChapters(story.content);
-    let index = state.chapters.findIndex(chapter => chapter.title === item.chapterTitle);
+    let index = state.chapters.findIndex(chapter => chapter.start===item.chapterStart && chapter.title===item.chapterTitle);
+    if (index<0) index = state.chapters.findIndex(chapter => chapter.title === item.chapterTitle);
     if (index < 0) index = state.chapters.findIndex(chapter => chapter.start === item.chapterStart);
     if (index < 0) index = PlayerUtils.chapterIndexAt(state.chapters, Math.min(item.chapterStart, story.content.length));
     state.selectedChapterIndex = index;
     state.position = state.chapters[index]?.start || 0;
-    state.chunks = splitIntoChunks(story.content, state.settings.engine === 'windows' ? 230 : 1000, chapterBoundaries());
+    state.chunks = splitIntoChunks(story.content, chunkSize(), chapterBoundaries());
     state.settings.playQueue = state.playQueue.map(entry => ({ ...entry }));
     $('nowTitle').textContent = story.title;
     $('nowMeta').textContent = `${state.chapters[index]?.title || 'Chương'} · Hàng đợi phát`;
@@ -494,6 +561,8 @@ function currentChapterBounds() {
 function openTextEditor(mode, target = null) {
   const story = activeStory();
   if (!story) { toast('Hãy mở một truyện trước.'); return; }
+  stopSpeech(true);
+  state.editingId=story.id;
   state.editorTarget = mode === 'paragraph' ? target : null;
   $('textEditorPane').hidden = mode === 'replace';
   $('replaceEditorPane').hidden = mode !== 'replace';
@@ -533,7 +602,7 @@ function applyContentChange(newContent, reason, preferredPosition = state.positi
   story.progress = state.position;
   state.chapters = findChapters(story.content);
   state.selectedChapterIndex = PlayerUtils.chapterIndexAt(state.chapters, state.position);
-  state.chunks = splitIntoChunks(story.content, 230, chapterBoundaries());
+  state.chunks = splitIntoChunks(story.content, chunkSize(), chapterBoundaries());
   $('nowMeta').textContent = `${wordCount(story.content).toLocaleString('vi-VN')} từ · Đã lưu trên thiết bị`;
   renderReadingContent(story, state.selectedChapterIndex);
   renderChapterBrowser();
@@ -549,6 +618,7 @@ function applyContentChange(newContent, reason, preferredPosition = state.positi
 
 function saveTextEditor() {
   const story = activeStory();
+  if (!story || story.id!==state.editingId) {toast('Truyện đã thay đổi. Hãy mở lại phần chỉnh sửa.');return;}
   if (!story) return;
   const newText = $('editorText').value;
   if (!newText.trim()) { toast('Nội dung truyện không được để trống.'); return; }
@@ -589,6 +659,7 @@ function updateReplacePreview() {
 
 function applyFindReplace() {
   const story = activeStory();
+  if (!story || story.id!==state.editingId) {toast('Truyện đã thay đổi. Hãy mở lại phần chỉnh sửa.');return;}
   const search = $('replaceFind').value;
   const replacement = $('replaceWith').value;
   if (!story || !search) { toast('Nhập từ hoặc cụm từ cần tìm.'); return; }
@@ -762,7 +833,7 @@ function openStory(id, autoNavigate = false) {
   state.position = Math.max(0, Math.min(story.progress || 0, story.content.length));
   state.chapters = findChapters(story.content);
   state.selectedChapterIndex = PlayerUtils.chapterIndexAt(state.chapters, state.position);
-  state.chunks = splitIntoChunks(story.content, 230, chapterBoundaries());
+  state.chunks = splitIntoChunks(story.content, chunkSize(), chapterBoundaries());
   $('nowTitle').textContent = story.title;
   $('nowMeta').textContent = `${wordCount(story.content).toLocaleString('vi-VN')} từ · Đã lưu trên thiết bị`;
   $('miniTitle').textContent = story.title;
@@ -832,7 +903,10 @@ function populateVoiceSelects() {
   const selects = [$('voiceSelect'), $('settingsVoice')];
   let options = [];
   let selected = '';
-  if (engine === 'google-standard') {
+  if (engine === 'piper') {
+    options=[['piper-vi','Tiếng Việt · Piper']];
+    selected='piper-vi';
+  } else if (engine === 'google-standard') {
     options = googleStandardVoices;
     selected = state.settings.googleVoice || 'vi-VN-Standard-A';
   } else if (engine === 'google-ai') {
@@ -850,7 +924,8 @@ function populateVoiceSelects() {
     const auto = document.createElement('option');
     auto.value = '';
     auto.textContent = engine === 'windows' ? 'Tự động chọn giọng phù hợp' : 'Tự động chọn giọng mặc định';
-    select.append(auto);
+    if (engine !== 'piper') select.append(auto);
+    select.disabled=engine==='piper';
     options.forEach(([value, label]) => {
       const option = document.createElement('option'); option.value = value; option.textContent = label; select.append(option);
     });
@@ -858,7 +933,10 @@ function populateVoiceSelects() {
   });
   $('engineSelect').value = engine;
   $('settingsEngine').value = engine;
-  if (engine === 'windows') {
+  $('chooseOffline').textContent=engine==='piper'?'Đang dùng giọng này':'Dùng giọng này';
+  if (engine==='piper') {
+    $('voiceHelp').textContent='AI Việt đọc từng đoạn ngắn bằng CPU. Bộ đọc tự giải phóng sau 25 giây nghỉ.';
+  } else if (engine === 'windows') {
     const hasVi = state.voices.some(voice => /^vi([_-]|$)/i.test(voice.lang));
     $('voiceHelp').textContent = hasVi
       ? 'Đã tìm thấy giọng tiếng Việt trên Windows. Chế độ này hoạt động ngoại tuyến.'
@@ -876,11 +954,16 @@ function loadVoices() {
 }
 
 function setEngine(engine) {
-  const next = ['windows', 'google-standard', 'google-ai'].includes(engine) ? engine : 'windows';
+  stopPreview();
+  const next = ['windows','piper','google-standard','google-ai'].includes(engine) ? engine : 'windows';
+  if (next===state.settings.engine) return;
+  if (isOfflineAI()) offline.clear(true);
+  $('googleOptions').open=next.startsWith('google-');
   const wasPlaying = state.isPlaying;
   const position = state.position;
   if (wasPlaying || state.utterance || state.cloudActive) stopSpeech(false);
   state.settings.engine = next;
+  offlineStatus('');
   if (next === 'google-standard' && !String(state.settings.googleVoice || '').includes('Standard')) state.settings.googleVoice = 'vi-VN-Standard-A';
   if (next === 'google-ai' && !String(state.settings.googleVoice || '').includes('Chirp3-HD')) state.settings.googleVoice = 'vi-VN-Chirp3-HD-Aoede';
   populateVoiceSelects();
@@ -890,6 +973,7 @@ function setEngine(engine) {
 
 function setPlaying(playing) {
   state.isPlaying = playing;
+  if (playing && state.activeId) state.settings.lastPlayedId=state.activeId;
   $('playPause').textContent = playing ? 'Ⅱ' : '▶';
   $('miniPlay').textContent = playing ? 'Ⅱ' : '▶';
   $('playPause').title = playing ? 'Tạm dừng' : 'Phát';
@@ -899,6 +983,9 @@ function setPlaying(playing) {
 }
 
 function speakFrom(globalPosition) {
+  stopPreview();
+  clearChapterTimer();
+  state.awaitingQueue=false;
   const story = activeStory();
   if (!story || !story.content.trim()) { toast('Truyện chưa có nội dung để đọc.'); return; }
   const engine = state.settings.engine || 'windows';
@@ -906,7 +993,7 @@ function speakFrom(globalPosition) {
     speakCloudFrom(globalPosition);
     return;
   }
-  state.chunks = splitIntoChunks(story.content, 230, chapterBoundaries());
+  state.chunks = splitIntoChunks(story.content, chunkSize(), chapterBoundaries());
   if (!state.voices.length) loadVoices();
   if (!state.voices.length) {
     toast('Windows chưa cung cấp giọng đọc. Hãy kiểm tra cài đặt giọng nói hoặc chọn Google.');
@@ -930,7 +1017,8 @@ async function speakCloudFrom(globalPosition) {
   state.utterance = null;
   synth.cancel();
   state.cloudAudio.pause(); state.cloudAudio.removeAttribute('src'); state.cloudAudio.load();
-  state.chunks = splitIntoChunks(story.content, 1000, chapterBoundaries());
+  offline.clear();
+  state.chunks = splitIntoChunks(story.content, chunkSize(), chapterBoundaries());
   state.position = Math.max(0, Math.min(globalPosition, story.content.length));
   if (state.position >= story.content.length) state.position = 0;
   state.chunkIndex = state.chunks.findIndex(chunk => chunk.start + chunk.text.length > state.position);
@@ -949,19 +1037,27 @@ async function speakCloudCurrentChunk(session) {
   const chunk = state.chunks[state.chunkIndex];
   const localOffset = Math.max(0, state.position - chunk.start);
   const text = chunk.text.slice(localOffset).trimStart();
-  if (!text) { state.chunkIndex++; return speakCloudCurrentChunk(session); }
+  if (!text || (isOfflineAI() && !/[\p{L}\p{N}]/u.test(text))) {
+    state.position=chunk.start+chunk.text.length; state.chunkIndex++;
+    if (state.chunkIndex<state.chunks.length) return continueAfterChunk(()=>speakCloudCurrentChunk(session));
+    state.cloudActive=state.cloudPending=false;setPlaying(false);updateProgress();offlineStatus('');return;
+  }
   setPlaying(true);
   state.cloudPending = true;
   try {
     const engine = state.settings.engine;
     const voice = state.settings.googleVoice || (engine === 'google-ai' ? 'vi-VN-Chirp3-HD-Aoede' : 'vi-VN-Standard-A');
-    const result = await window.audioAPI.synthesizeSpeech({ text, engine, voice, rate: Number(state.settings.rate) || 1 });
+    const local=engine==='piper';
+    if (local) offlineStatus('AI Việt đang chuẩn bị đoạn đọc…');
+    const result = local
+      ? await offline.load(session,state.chunkIndex,text)
+      : await window.audioAPI.synthesizeSpeech({ text, engine, voice, rate: Number(state.settings.rate) || 1 });
     if (session !== state.cloudSession) return;
     state.cloudPending = false;
     const audio = state.cloudAudio;
     audio.pause();
-    audio.src = `data:audio/mpeg;base64,${result.audioContent}`;
-    audio.playbackRate = engine === 'google-ai' ? (Number(state.settings.rate) || 1) : 1;
+    audio.src = local ? offline.source(result) : `data:audio/mpeg;base64,${result.audioContent}`;
+    audio.playbackRate = local || engine === 'google-ai' ? (Number(state.settings.rate) || 1) : 1;
     state.cloudSegment = { start: chunk.start + localOffset, length: text.length };
     audio.ontimeupdate = () => {
       if (session !== state.cloudSession || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
@@ -973,6 +1069,7 @@ async function speakCloudCurrentChunk(session) {
       state.position = Math.min(story.content.length, chunk.start + chunk.text.length);
       state.chunkIndex++;
       updateProgress();
+      if (local) {offline.detach();offlineStatus('');}
       if (state.chunkIndex < state.chunks.length) continueAfterChunk(() => speakCloudCurrentChunk(session));
       else if (state.sleepTimerEndChapter) {
         clearSleepTimer(); $('sleepTimerStatus').textContent = 'Hẹn giờ đã kết thúc.'; state.cloudActive = false; setPlaying(false); updateProgress(); toast('Đã dừng theo hẹn giờ hết chương.');
@@ -984,14 +1081,27 @@ async function speakCloudCurrentChunk(session) {
     };
     audio.onerror = () => {
       if (session !== state.cloudSession) return;
-      state.cloudActive = false; setPlaying(false); toast('Không phát được âm thanh Google trả về.');
+      state.cloudActive = false; setPlaying(false);
+      offline.clear(); offlineStatus('');
+      toast(local?'Không phát được giọng AI Việt. Hãy thử giọng Windows.':'Không phát được âm thanh Google trả về.');
     };
     await audio.play();
-    if (session === state.cloudSession) setPlaying(true);
+    if (session !== state.cloudSession || audio.paused) return;
+    setPlaying(true);
+    if (local) {
+      const ahead=state.chunks[state.chunkIndex+1];
+      const low=result.freeMiB<384;
+      offlineStatus(low?'RAM thấp · Đọc từng đoạn, không tạo trước.':'AI Việt · Đọc trên máy');
+      if (!low && ahead && !isChapterBoundary(ahead.start)) {
+        const value=ahead.text.trimStart();
+        if (/[\p{L}\p{N}]/u.test(value)) offline.preload(session,state.chunkIndex+1,value);
+      }
+    }
   } catch (error) {
     if (session !== state.cloudSession) return;
     state.cloudPending = false; state.cloudActive = false; setPlaying(false);
-    toast(error.message || 'Không thể kết nối Google Text-to-Speech.');
+    if (isOfflineAI()) {offline.clear();offlineStatus('AI Việt đã dừng. '+error.message);}
+    toast(error.message || (isOfflineAI()?'Không tạo được giọng AI Việt.':'Không thể kết nối Google Text-to-Speech.'));
   }
 }
 
@@ -1043,6 +1153,8 @@ function speakCurrentChunk() {
 }
 
 function stopSpeech(save = true) {
+  stopPreview();
+  offline.clear(); offlineStatus('');
   clearChapterTimer();
   state.awaitingQueue = false;
   state.utterance = null;
@@ -1055,6 +1167,7 @@ function stopSpeech(save = true) {
 }
 
 function togglePlayback() {
+  stopPreview();
   if (!activeStory()) { toast('Hãy chọn một truyện trước.'); showView('library'); return; }
   if (state.isPlaying) {
     if (state.chapterTimer) {
@@ -1068,13 +1181,18 @@ function togglePlayback() {
       state.cloudAudio.pause();
       if (state.cloudPending) { state.cloudSession++; state.cloudPending = false; state.cloudActive = false; }
     } else synth.pause();
+    if (isOfflineAI()) offlineStatus('AI Việt · Tạm dừng');
     setPlaying(false); updateProgress();
   } else if (state.awaitingQueue && state.playQueue.length) {
     state.awaitingQueue = false;
     clearChapterTimer();
     startNextQueuedChapter();
   } else if (state.settings.engine !== 'windows' && state.cloudActive && state.cloudAudio.src) {
-    state.cloudAudio.play().then(() => setPlaying(true)).catch(error => toast(error.message));
+    const session=state.cloudSession;
+    state.cloudAudio.play().then(() => {
+      if (session!==state.cloudSession) return;
+      setPlaying(true); if(isOfflineAI()) offlineStatus('AI Việt · Đọc trên máy');
+    }).catch(error => { if (session===state.cloudSession) toast(error.message); });
   } else if (state.settings.engine === 'windows' && synth.paused && state.utterance) {
     synth.resume(); setPlaying(true);
   } else {
@@ -1085,13 +1203,10 @@ function togglePlayback() {
 function seekTo(position) {
   if (!activeStory()) return;
   state.position = Math.max(0, Math.min(position, activeStory().content.length));
-  if (state.isPlaying || state.utterance || state.cloudActive) {
-    stopSpeech(false);
-    speakFrom(state.position);
-  } else {
-    updateProgress();
-    renderChapters();
-  }
+  const wasPlaying=state.isPlaying;
+  stopSpeech(false);
+  updateProgress();
+  if (wasPlaying && state.position<activeStory().content.length) speakFrom(state.position);
 }
 
 function skipApprox(seconds) {
@@ -1239,7 +1354,7 @@ function appendFileToExistingStory() {
     state.position = target.progress;
     state.chapters = findChapters(target.content);
     state.selectedChapterIndex = PlayerUtils.chapterIndexAt(state.chapters, state.position);
-    state.chunks = splitIntoChunks(target.content, 230, chapterBoundaries());
+    state.chunks = splitIntoChunks(target.content, chunkSize(), chapterBoundaries());
     $('nowMeta').textContent = `${wordCount(target.content).toLocaleString('vi-VN')} từ · Đã lưu trên thiết bị`;
     renderReadingContent(target);
     $('undoEdit').disabled = !target.editHistory.length;
@@ -1401,6 +1516,12 @@ async function init() {
   document.querySelectorAll('.nav-btn').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
   document.querySelectorAll('[data-go]').forEach(button => button.addEventListener('click', () => showView(button.dataset.go)));
   document.querySelectorAll('.source-tab').forEach(button => button.addEventListener('click', () => setSource(button.dataset.source)));
+  $('tryOffline').addEventListener('click',tryOffline);
+  $('chooseOffline').addEventListener('click',()=>{
+    setEngine('piper');
+    $('offlineReport').textContent='Đã chọn AI Việt. Mở truyện và bấm Phát để nghe.';
+  });
+  $('googleOptions').open=String(state.settings.engine).startsWith('google-');
   $('themeToggle').addEventListener('click', () => {
     state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark'; applyTheme(); scheduleSave();
   });
@@ -1585,15 +1706,19 @@ async function init() {
   });
   $('rateSlider').addEventListener('input', event => {
     state.settings.rate = Number(event.target.value); $('rateValue').textContent = `${state.settings.rate.toFixed(1)}×`; scheduleSave();
-    if (state.isPlaying) { const pos = state.position; speakFrom(pos); }
+    if (isOfflineAI() && state.cloudActive) state.cloudAudio.playbackRate=state.settings.rate;
+    else if (state.isPlaying) speakFrom(state.position);
+    else if (state.utterance || state.cloudActive) stopSpeech(false);
   });
   $('rateSlider').value = String(state.settings.rate);
   $('rateValue').textContent = `${Number(state.settings.rate).toFixed(1)}×`;
   const changeVoice = value => {
+    if (isOfflineAI()) return;
     if (state.settings.engine === 'windows') state.settings.voiceURI = value;
     else state.settings.googleVoice = value || (state.settings.engine === 'google-ai' ? 'vi-VN-Chirp3-HD-Aoede' : 'vi-VN-Standard-A');
     $('voiceSelect').value = value; $('settingsVoice').value = value; scheduleSave();
     if (state.isPlaying) speakFrom(state.position);
+    else if (state.utterance || state.cloudActive) stopSpeech(false);
   };
   $('voiceSelect').addEventListener('change', event => changeVoice(event.target.value));
   $('settingsVoice').addEventListener('change', event => changeVoice(event.target.value));
@@ -1648,7 +1773,8 @@ async function init() {
     if (event.key === 'Escape') exitFocusMode();
   });
   if (state.library.length) {
-    const recent = state.library.find(item => item.progress > 0) || state.library[0];
+    const recent = state.library.find(item => item.id===state.settings.lastPlayedId)
+      || state.library.find(item => item.progress > 0) || state.library[0];
     openStory(recent.id, false);
   }
 }
