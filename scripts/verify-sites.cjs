@@ -11,7 +11,13 @@ async function checkSources(falooOnly=false){
   ];
   const results={};
   let notice='';
-  window.audioAPI.onBookNotice(message=>{notice=message.includes('xác minh')?'verification':'waiting';});
+  window.audioAPI.onBookNotice(message=>{
+    if(message.startsWith('Đang chờ xác minh')){
+      notice='verification';
+      // An unattended build cannot complete a reader's verification.
+      void api.close();
+    }else if(notice!=='verification')notice='waiting';
+  });
   for(const [name,url] of cases){
     if(falooOnly&&name!=='FALOO')continue;
     let started,timeout;

@@ -1,6 +1,6 @@
 {
   "name": "truyen-audio-desktop",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "Truyện Audio cho Windows, giọng AI tiếng Việt ngoại tuyến trên CPU",
   "main": "src/main.js",
   "author": "Truyen Audio",

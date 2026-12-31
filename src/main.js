@@ -503,6 +503,7 @@ ipcMain.handle('web:import', async (_event, rawUrl, options) => {
     let url = await validatePublicUrl(rawUrl);
     const profile=sourceProfile(url.href);
     if(!profile.isListing&&profile.id!=='generic'){
+      clearTimeout(timeout); // The reader window owns its timeout, including manual verification.
       try{
         const view=await reading.read(url.href,'chapter',bookSpec(url.href));
         return {...extractWebsiteChapter(view.html,view.url,options),sourceUrl:view.url};

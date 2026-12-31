@@ -1,6 +1,12 @@
 'use strict';
 const {bookSpec,accepts,chapterNumber}=require('./book-source');
 const {extractWebsiteChapter}=require('./web-import-utils');
+const verificationVisible=require('./verification');
+const bottomNext=require('./next-button');
+const checkPage='('+verificationVisible.toString()+')(document)';
+function guarded(code,blocked='false'){
+  return '('+checkPage+' ? '+blocked+' : ('+code+'))';
+}
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 
 // Handle only the language picker and the explicit chapter placeholder.
@@ -25,9 +31,7 @@ function stvAction(action){
 
 // Runs in an isolated world in a sandboxed source window. No preload or app data.
 function snapshot(kind,source){
-  const title=document.title,origin=location.origin;
-  const challenge=/just a moment|checking your browser|attention required|access denied|xác minh bạn là người|captcha|403 forbidden/i.test(title)||!!document.querySelector('#challenge-form,#cf-challenge-running,iframe[src*="challenges.cloudflare.com"]');
-  if(challenge)return {challenge:true};
+  const origin=location.origin;
   if(!document.body)return {};
   const stv=source==='stv',list=kind==='catalog';
   if(stv){
@@ -44,6 +48,7 @@ function snapshot(kind,source){
   }
   const content=active||document.querySelector('#maincontent')||box;
   if(stv&&list&&!document.querySelector('#chaptercontainerinner a,.listchapitem,#chapterlist a[href*="/truyen/"]'))return {};
+  if(stv&&!list&&!content)return {};
   if(stv&&!list&&content){
     const text=content.innerText.trim();
     if(text.length<80||/nhấp vào để tải chương|đang tải nội dung/i.test(text))return {needsClick:/nhấp vào để tải chương/i.test(text)};
@@ -91,7 +96,7 @@ async function pressReaderControl(win,action,label,origin,current){
   const allowed=()=>current()&&wc.getURL().startsWith(origin+'/');
   if(!allowed())return false;
   const before=wc.getURL();
-  const point=scroll=>wc.executeJavaScriptInIsolatedWorld(1001,[{code:'('+readerPoint.toString()+')('+JSON.stringify(action)+','+JSON.stringify(label)+','+scroll+')'}]);
+  const point=scroll=>wc.executeJavaScriptInIsolatedWorld(1001,[{code:guarded('('+readerPoint.toString()+')('+JSON.stringify(action)+','+JSON.stringify(label)+','+scroll+')','null')}]);
   const first=await point(true);
   if(!first||!allowed()||wc.getURL()!==before)return false;
   if(!win.isVisible())win.show();
@@ -121,7 +126,7 @@ function readerNext(spec,from,href){
   // the chapter body is already visible. Use the catalog in that case.
   try{
     const u=new URL(href);
-    if(!accepts(spec,u.href)||u.username||u.password)return null;
+    if(!accepts(spec,u.href)||!u.href.startsWith(spec.url)||u.username||u.password)return null;
     const path=u.pathname.replace(/\/+$/,'');
     if(path===new URL(from).pathname.replace(/\/+$/,'')||path.endsWith('/0'))return null;
     return u.href;
@@ -149,7 +154,7 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
     viewer=null;nextChapter=null;
   }
   function show(){
-    if(viewer&&!viewer.isDestroyed()){viewer.show();viewer.focus();return true;}
+    if(viewer&&!viewer.isDestroyed()){if(viewer.isMinimized?.())viewer.restore();viewer.show();viewer.focus();return true;}
     return false;
   }
   function ensure(spec){
@@ -183,19 +188,34 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
     if(u.protocol!=='https:'||u.origin!==spec.origin||!bookSpec(link).dynamic)throw Error('Nguồn này cần đường dẫn HTTPS hợp lệ.');
     const win=ensure(spec),wc=win.webContents,token=stop;
     const jump=entry?.jump;
-    let destination=u.href;
-    if(jump&&nextChapter&&nextChapter.index===entry.num&&nextChapter.book===spec.url){
-      const following=await validate(nextChapter.href);
-      if(accepts(spec,following.href))destination=following.href;
-    }
+    // A step is requested only after the previous chapter has been saved.
+    // Indexes refer to the catalog, never to URL ids (which can skip numbers).
+    let forward=kind==='chapter'&&spec.id==='stv'&&nextChapter?.book===spec.url&&
+      nextChapter.ordinal===entry?.ordinal&&wc.getURL()===nextChapter.from?nextChapter:null;
     nextChapter=null;
     let attempted=false,requested=false,languageSelected=false,menuOpened=false,recovered=false;
-    let followingHint=jump&&destination!==u.href;
+    let followingHint=false;
+    const bottom=(stage,href='')=>wc.executeJavaScriptInIsolatedWorld(1001,[{
+      code:guarded('('+bottomNext.toString()+')(document,'+JSON.stringify(stage)+','+JSON.stringify(href)+')','null')
+    }]);
     let landedAt=0;
     const press=(action,label='')=>pressReaderControl(win,action,label,spec.origin,current).catch(()=>false);
-    const act=action=>wc.executeJavaScriptInIsolatedWorld(1001,[{code:'('+stvAction.toString()+')('+JSON.stringify(action)+')'}]).catch(()=>false);
+    const act=action=>wc.executeJavaScriptInIsolatedWorld(1001,[{code:guarded('('+stvAction.toString()+')('+JSON.stringify(action)+')')}]).catch(()=>false);
     const target=u.pathname.replace(/\/+$/,'');
-    const t0=Date.now();
+    let t0=Date.now(),waiting=false;
+    function waitForUser(){
+      if(waiting||!current())return;
+      waiting=true;last='';error='';
+      notify('Đang chờ xác minh. Nhập mã và bấm Xác thực trong cửa sổ nguồn. Giữ cửa sổ mở, ứng dụng sẽ tự tiếp tục khi có nội dung.');
+      win.setTitle('Chờ xác minh · '+spec.origin);
+      show();
+    }
+    function afterChallenge(){
+      waiting=false;manual=true;last='';t0=Date.now();landedAt=0;
+      if(forward&&!forward.clicked)forward.href='';
+      win.setTitle('Nguồn truyện · '+spec.origin);
+      notify('Đang chờ trang hiện '+(kind==='catalog'?'mục lục':'đúng nội dung chương')+'. Nếu mã chưa đúng, hãy xác thực lại trên trang.');
+    }
     let manual=false,last='',error='',ready=false,loadError='';
     const current=()=>token===stop&&!win.isDestroyed()&&!wc.isDestroyed();
     const onReady=()=>{ready=true;};
@@ -205,14 +225,67 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
       wc.once('dom-ready',onReady);
       wc.loadURL(address).catch(e=>{loadError=e.message;});
     }
-    navigate(destination);
-    const menu='('+snapshot.toString()+')("catalog",'+JSON.stringify(spec.id)+')';
-    const script='('+snapshot.toString()+')('+JSON.stringify(kind)+','+JSON.stringify(spec.id)+')';
+    // Selecting the first placeholder can reuse the catalog already scanned.
+    // Do not reload the source or discard its current verification state.
+    if(forward||(jump&&spec.id==='stv'&&u.href===spec.url&&wc.getURL()===u.href))ready=true;
+    else navigate(u.href);
+    const menu=guarded('('+snapshot.toString()+')("catalog",'+JSON.stringify(spec.id)+')','{challenge:true}');
+    const script=guarded('('+snapshot.toString()+')('+JSON.stringify(kind)+','+JSON.stringify(spec.id)+')','{challenge:true}');
     try{
-      while(current() && Date.now()-t0<(manual?120000:39000)){
-        await pause(700);
+      // A real person may need longer than a network timeout. Closing or
+      // pausing still cancels the read. Do not navigate, click or clone the
+      // page while a challenge is visible, even in the middle of a catalog jump.
+      while(current() && (waiting||Date.now()-t0<(manual?120000:39000))){
+        await pause(waiting?1000:700);
         if(!current())break;
         if(!ready){if(loadError&&!wc.isLoading())throw Error('Không mở được trang nguồn. Hãy kiểm tra kết nối.');continue;}
+        if(waiting||jump||forward){
+          let blocked;
+          try{blocked=await wc.executeJavaScriptInIsolatedWorld(1001,[{code:checkPage}]);}catch{continue;}
+          if(!current())break;
+          if(blocked){waitForUser();continue;}
+          if(waiting){
+            if(wc.isLoadingMainFrame?.())continue;
+            afterChallenge();continue;
+          }
+        }
+        if(forward){
+          const here=wc.getURL();
+          if(wc.isLoadingMainFrame?.())continue;
+          if(here!==forward.from&&readerNext(spec,forward.from,here)){
+            if(!jump&&new URL(here).pathname.replace(/\/+$/,'')!==target)
+              throw Error('Trang đã chuyển sang chương khác. Đã dừng để kiểm tra.');
+            forward=null;followingHint=!!jump;t0=Date.now();
+          }else if(here!==forward.from){
+            throw Error('Trang nguồn đã thay đổi. Chọn Tải tiếp để mở đúng chương.');
+          }else if(forward.clicked){
+            if(!manual&&Date.now()-t0>9000){
+              manual=true;notify('Đang chờ chuyển trang. Kiểm tra nút Chương sau ở cuối chương.');show();
+            }
+            continue;
+          }else{
+            const expected=forward.href;
+            let href;
+            try{href=await bottom(expected?'click':'scroll',expected);}
+            catch{if(expected)forward.clicked=true;continue;}
+            if(!current())break;
+            if(href===null){waitForUser();continue;}
+            if(expected&&href===expected){forward.clicked=true;continue;}
+            const next=readerNext(spec,forward.from,href);
+            if(next&&(jump||new URL(next).pathname.replace(/\/+$/,'')===target)){
+              forward.href=next;
+            }else{
+              forward.href='';
+              if(Date.now()-t0>3500){
+                // Missing/disabled button: only use the known catalog entry.
+                if(await wc.executeJavaScriptInIsolatedWorld(1001,[{code:checkPage}])){waitForUser();continue;}
+                if(!current())break;
+                forward=null;navigate(u.href);
+              }
+            }
+            continue;
+          }
+        }
         if(jump){
           let here;
           try{here=new URL(wc.getURL());}catch{continue;}
@@ -230,9 +303,9 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
               try{
                 const now=await wc.executeJavaScriptInIsolatedWorld(1001,[{code:menu}]);
                 if(now?.language&&!languageSelected){languageSelected=await press('select')||await act('select');continue;}
-                if(now?.challenge&&!manual){manual=true;notify('Nguồn yêu cầu xác minh. Hãy xác minh trong cửa sổ nguồn.');show();}
+                if(now?.challenge){waitForUser();continue;}
                 if(now?.html&&spec.id==='stv')attempted=await press('entry',jump);
-                else if(now?.html)attempted=await wc.executeJavaScriptInIsolatedWorld(1001,[{code:'('+openVisibleEntry.toString()+')('+JSON.stringify(jump)+','+JSON.stringify(entry.num)+','+JSON.stringify(spec.id)+')'}]);
+                else if(now?.html)attempted=await wc.executeJavaScriptInIsolatedWorld(1001,[{code:guarded('('+openVisibleEntry.toString()+')('+JSON.stringify(jump)+','+JSON.stringify(entry.num)+','+JSON.stringify(spec.id)+')')}]);
               }catch{}
             }
             if(!manual&&Date.now()-t0>9000){
@@ -246,7 +319,8 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
         let view;
         try{view=await wc.executeJavaScriptInIsolatedWorld(1001,[{code:script}]);}catch{continue;}
         if(!view||!current())continue;
-        if(spec.id==='stv'&&!view.challenge){
+        if(view.challenge){waitForUser();continue;}
+        if(spec.id==='stv'){
           if(view.language&&!languageSelected){
             languageSelected=await press('select')||await act('select');
             if(languageSelected)continue;
@@ -263,7 +337,7 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
           try{
             if(kind==='chapter'){
               const result=extractWebsiteChapter(view.html,view.url);
-              if(jump&&!sameEntryTitle(result,entry)){
+              if((jump||spec.id==='stv'&&Number.isInteger(entry?.num))&&!sameEntryTitle(result,entry)){
                 if(followingHint&&current()){
                   followingHint=false;
                   navigate(spec.url);
@@ -272,10 +346,10 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
                 throw Error('Tên chương không khớp với mục đã chọn. Đã dừng để tránh lưu nhầm.');
               }
               if(result.content===last){
-                if(jump&&spec.id==='stv'&&Number.isInteger(entry.num)){
-                  const href=await wc.executeJavaScriptInIsolatedWorld(1001,[{code:"document.querySelector('#navnexttop[href]')?.href || ''"}]);
-                  const next=readerNext(spec,view.url,href);
-                  if(next)nextChapter={index:entry.num+1,book:spec.url,href:next};
+                if(spec.id==='stv'&&Number.isInteger(entry?.ordinal)){
+                  if(await wc.executeJavaScriptInIsolatedWorld(1001,[{code:checkPage}])){waitForUser();continue;}
+                  if(!current()||wc.getURL()!==view.url)continue;
+                  nextChapter={ordinal:entry.ordinal+1,book:spec.url,from:view.url,href:'',clicked:false};
                 }
                 return view;
               }
@@ -290,16 +364,15 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
             }
           }catch(e){error=e.message;}
         }
-        if(!manual&&(view.challenge||Date.now()-t0>11500)){
+        if(!manual&&Date.now()-t0>11500){
           manual=true;
-          notify(view.challenge?'Nguồn yêu cầu xác minh. Hãy xác minh trong cửa sổ nguồn.':
-            spec.id==='stv'?'Chờ Sáng Tác Việt. Trong cửa sổ nguồn, chọn Tiếng Việt nếu được hỏi hoặc bấm “Nhấp vào để tải chương”. App tự tiếp tục khi có chữ.':
+          notify(spec.id==='stv'?'Chờ Sáng Tác Việt. Trong cửa sổ nguồn, chọn Tiếng Việt nếu được hỏi hoặc bấm “Nhấp vào để tải chương”. App tự tiếp tục khi có chữ.':
             'Hãy mở nội dung trong cửa sổ nguồn nếu trang yêu cầu. App sẽ tự tiếp tục khi có chữ.');
           show();
         }
       }
-      if(!current())throw Error('Đã đóng cửa sổ nguồn. Tiến độ tải vẫn được giữ.');
-      throw Error(error||'Chưa đọc được nội dung sau khi chờ trang nguồn. Hãy thử lại sau.');
+      if(!current())throw Error(kind==='catalog'?'Đã đóng trang mục lục. Hãy mở lại đường dẫn để kiểm tra.':'Đã đóng cửa sổ nguồn. Những chương tải xong vẫn được giữ.');
+      throw Error(error||'Trang chưa hiện nội dung. Tiến độ tải được giữ. Kiểm tra xác minh trên trang và thử lại.');
     }finally{
       if(current()){
         wc.removeListener('dom-ready',onReady);
@@ -312,4 +385,4 @@ function createReadingWindow({BrowserWindow,session,validate,owner,notify}){
   }
   return {close,show,read};
 }
-module.exports={createReadingWindow,snapshot,stvAction,readerPoint,pressReaderControl,sameEntryTitle,readerNext};
+module.exports={guarded,bottomNext,createReadingWindow,snapshot,stvAction,readerPoint,pressReaderControl,sameEntryTitle,readerNext};

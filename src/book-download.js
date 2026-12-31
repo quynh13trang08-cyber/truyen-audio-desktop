@@ -71,7 +71,7 @@ function createDownloads(directory,reader,delay=1300){
     if(j.done[index])return j.done[index];
     if(c.locked)throw Error('Chương có khóa. Đã bỏ qua.');
     const spec=bookSpec(j.book.url);
-    const {html,url}=await read(c.jump?spec.url:c.url,'chapter',spec,c);
+    const {html,url}=await read(c.jump?spec.url:c.url,'chapter',spec,{...c,ordinal:index});
     if(!accepts(spec,url)||!c.jump&&new URL(url).pathname.replace(/\/+$/,'')!==new URL(c.url).pathname.replace(/\/+$/,''))throw Error('Website chuyển hướng sang chương khác. Đã dừng để kiểm tra.');
     const chapter=extractWebsiteChapter(html,url);
     const body=chapter.content;

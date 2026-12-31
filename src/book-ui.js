@@ -1,8 +1,10 @@
 'use strict';
 function initBookUI(){
   const api=window.audioAPI.books;
+  let catalogTimer;
   let damaged=false,plan=null,job=null,running=false,pause=false,page=0,rejected=[],indexMap=new Map(),existing=null;
   const say=(message,warn=false)=>{
+    $('bookShow').textContent=message.startsWith('Đang chờ xác minh')?'Mở trang xác minh':'Mở cửa sổ nguồn';
     $('bookStatus').textContent=message;$('bookStatus').classList.toggle('error',warn);
   };
   const errorText=e=>String(e?.message||e).replace(/^Error invoking remote method '[^']+': (?:Error: )?/,'');
@@ -144,11 +146,18 @@ function initBookUI(){
   }
   async function run(operation){
     if(running)return;
+    clearTimeout(catalogTimer);
     pause=false;running=true;controls();
     try{await operation();}
     catch(e){say(pause?'Đã dừng. Có thể tiếp tục từ chương chưa tải.':errorText(e),!pause);}
     finally{
-      await api.close().catch(()=>{});
+      if(!pause&&plan&&!job&&/^https:\/\/(?:www\.)?sangtacviet\.(?:com|app)\//i.test(plan.book.url)){
+        // Give the user a short window to choose a range on an already open
+        // catalog, then release the site window on low-memory machines.
+        catalogTimer=setTimeout(()=>{
+          if(!running&&$('fetchUrl').textContent!=='Đang tải...')void api.close().catch(()=>{});
+        },90000);
+      }else await api.close().catch(()=>{});
       running=false;pause=false;controls();
       if(job){count();drawList();}
     }
@@ -204,7 +213,11 @@ function initBookUI(){
   on('bookNext',()=>{page++;drawList();});
   for(const id of ['bookFirst','bookLast'])$(id).addEventListener('input',showRange);
   $('bookUrl').addEventListener('input',()=>{if(!job&&!running){plan=null;controls();say('Bấm Tải cả bộ hoặc xem mục lục trước.');}});
-  window.audioAPI.onBookNotice(message=>{if(running)say(message);else $('addStatus').textContent=message;});
+  window.audioAPI.onBookNotice(message=>{
+    if(running)say(message,message.startsWith('Đang chờ xác minh'));
+    else $('addStatus').textContent=message;
+    if(message.startsWith('Đang chờ xác minh'))toast('Cần xác minh trên trang nguồn. Tiến độ tải được giữ.');
+  });
   running=true;controls();
   api.resume().then(saved=>{
     if(!saved)return;

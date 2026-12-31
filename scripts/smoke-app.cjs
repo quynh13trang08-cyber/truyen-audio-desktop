@@ -16,6 +16,7 @@ app.once('browser-window-created',(_e,win)=>{
       const verify=require('./verify-playback.cjs');
       const stats=await win.webContents.executeJavaScript('('+verify.toString()+')()',true);
       stats.repairs=await require('./verify-repairs.cjs')(win,data);
+      stats.verification=await require('./verify-captcha.cjs')(path.resolve(__dirname,process.argv[3]==='source'?'../src':'../dist/win-unpacked/resources/app.asar/src'));
       stats.bookUI=await win.webContents.executeJavaScript(`(async()=>{
         for(let i=0;i<80&&!bookUI;i++)await new Promise(r=>setTimeout(r,50));
         if(!bookUI)throw Error('Book UI did not initialize');
