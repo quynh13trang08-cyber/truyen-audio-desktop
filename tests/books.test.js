@@ -1,0 +1,113 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
+const {bookSpec,discover,pageCatalog,accepts}=require('../src/book-source');
+const {createDownloads}=require('../src/book-download');
+const {gather}=require('../src/book-merge');
+const {extractWebsiteChapter}=require('../src/web-import-utils');
+const {headings,mapStory}=require('../src/player-utils');
+const dth='https://dichtienghoa.net/truyen/980';
+const stv='https://sangtacviet.com/truyen/jjwxc/1/123/';
+const body=n=>'Sáng sớm, đoàn người lên đường. Dưới tán cây bên bờ suối, chiếc lá thứ '+n+' rơi xuống, chạm nhẹ vào mặt nước.';
+const list=ns=>'<h1>Đường về</h1>'+ns.map(n=>'<a href="'+dth+'/'+(100+n)+'">Chương '+n+': Buổi sáng</a>').join('');
+const wrap=n=>'<div id="chapter-content"><p>'+body(n)+'</p></div>';
+async function tmp(t){
+ const folder=await fs.mkdtemp(path.join(os.tmpdir(),'ta-books-'));
+ t.after(()=>fs.rm(folder,{recursive:true,force:true}));return folder;
+}
+test('derive the actual book from chapter links, limit chapters to the originating title',()=>{
+ assert.equal(bookSpec(dth+'/4420?read=1').url,dth);
+ assert.equal(bookSpec(stv+'13/').url,stv);
+ assert.equal(bookSpec('https://truclamtruyen.com/truyen/tat-den/chuong/3').url,'https://truclamtruyen.com/truyen/tat-den/muc-luc');
+ assert.equal(accepts(bookSpec(dth),dth+'1/877'),false);
+ assert.equal(accepts(bookSpec(stv),stv.replace('/123/','/234/')+'10/'),false);
+ assert.throws(()=>bookSpec('file:///tmp/a.html'));
+ assert.throws(()=>bookSpec('https://sangtacviet.com/'));
+});
+test('Dịch Tiếng Hoa follows same-book pagination, drops repeats and detects gaps',async()=>{
+ const seen=[];
+ const b=await discover(dth+'/999',async url=>{
+  seen.push(url);
+  return {url,html:(url===dth?list([1,2])+'<a rel="next" href="?page=2">Trang sau</a>':list([2,4]))+
+    '<a href="/truyen/12/13">Chương 3</a><a href="https://other.test/truyen/980/109">Chương 9</a><b>Tất cả chương 4</b>'};
+ });
+ assert.equal(seen.length,2);assert.deepEqual(b.chapters.map(c=>c.num),[1,2,4]);
+ assert.deepEqual(b.info.gaps,['3']);assert.equal(b.info.missing,1);
+});
+test('catalog sorts descending chapter lists and reports repeated numbers without overwriting',async()=>{
+ const b=await discover(dth,async url=>({url,html:list([4,3,2,1])}));
+ assert.deepEqual(b.chapters.map(c=>c.num),[1,2,3,4]);
+ const c=await discover(dth,async url=>({url,html:list([1,2])+'<a href="/truyen/980/989">Chương 2: khác</a>'}));
+ assert.deepEqual(c.info.duplicates,[2]);
+});
+test('rendered STV numbered labels, missing links and VIPs are kept separate',async()=>{
+ const html='<title>Một ngày - 3 chương</title><div id="chaptercontainerinner">'+[1,2,3].map(n=>
+  '<a class="listchapitem '+(n===3?'vip':'')+'" href="about:blank" '+(n>1?'id="'+n+'"':'')+'>['+n+'] Chương '+n+':: Mưa</a>').join('')+'</div>';
+ const b=await discover(stv+'3/',async url=>({url,html}));
+ assert.deepEqual(b.chapters.map(c=>c.url),[stv+'1/',stv+'2/',stv+'3/']);
+ assert.equal(b.info.locked,1);assert.equal(b.expected,3);assert.equal(b.title,'Một ngày');
+ const alt=bookSpec(stv.replace('jjwxc','qidian'));
+ const c=pageCatalog(html,alt.url,alt);
+ assert.ok(c.chapters[0].jump);assert.ok(!c.chapters[0].url.endsWith('/1/'));
+});
+test('never save the real loading prompt, a verification page or a login message',()=>{
+ const prompt='<div id="content-container">Đọc trên web để có chất lượng dịch cao và ủng hộ website.<div id="maincontent">Nhấp vào để tải chương...</div></div>';
+ assert.throws(()=>extractWebsiteChapter(prompt,stv+'1/'));
+ assert.throws(()=>extractWebsiteChapter('<title>Just a moment...</title>'+wrap(1),dth+'/1'));
+ assert.throws(()=>extractWebsiteChapter('<div id="chapter-content">Đăng nhập để đọc chương. '+body(1)+'</div>',stv+'1/'));
+ assert.equal(extractWebsiteChapter('<div id="maincontent">'+body(1)+'</div>',stv+'1/').content,body(1));
+});
+test('Sách Hay mobile and desktop copies produce one body',()=>{
+ const html='<div class="chapter-content">'+wrap(3)+'<p>'+body(3)+'</p></div>';
+ assert.equal(extractWebsiteChapter(html,'https://www.sachhayonline.com/doc-online/xxx/2').content,body(3));
+});
+test('stop, restart after a failed request, resume and only fetch unfinished entries',async t=>{
+ const folder=await tmp(t);let fail=true,calls=[];
+ const reader=async(url,mode)=>{
+  if(mode==='catalog')return {url,html:list([1,2,3,4])};
+  calls.push(url);
+  if(fail&&url.endsWith('/103'))throw Error('Mạng chậm');
+  return {url,html:wrap(url.slice(-1))};
+ };
+ let d=createDownloads(folder,reader,0);
+ const plan=await d.scan(dth+'/101');
+ await assert.rejects(d.begin(plan.id,0,4));
+ const j=await d.begin(plan.id,1,3);
+ await assert.rejects(d.step(j.id,0));
+ await d.step(j.id,1);
+ await assert.rejects(d.step(j.id,2),/Mạng chậm/);
+ d=createDownloads(folder,reader,0);fail=false;
+ const restored=await d.resume();
+ assert.deepEqual(Object.keys(restored.done),['1']);
+ await d.step(j.id,1);await d.step(j.id,2);await d.step(j.id,3);
+ assert.equal(calls.length,4);
+ const output=gather(null,j.book,await d.take(j.id));
+ assert.equal(headings(output.content).length,3);
+ assert.equal(output.webBook.items.length,3);
+ assert.equal(gather(output,j.book,await d.take(j.id)).added,0);
+ await d.discard(j.id);assert.equal(await d.resume(),null);
+});
+test('fill missing chapters while retaining edits, reading anchor and queue identity',async()=>{
+ const book=await discover(dth,async url=>({url,html:list([1,2,3])}));
+ const rows=[0,1,2].map(i=>({i,digest:String(i),body:body(i)}));
+ const a=gather(null,book,[rows[0],rows[2]]);
+ a.content=a.content.replace('Sáng sớm','Bình minh');
+ const pos=a.content.indexOf('thứ 2');
+ const b=gather(a,book,rows);
+ assert.ok(b.content.includes('Bình minh'));assert.equal(b.added,1);
+ assert.equal(mapStory(a.content,b.content).remap(pos),b.content.indexOf('thứ 2'));
+ assert.throws(()=>gather({...a,content:'Khác'},book,rows));
+ assert.throws(()=>gather(a,{...book,chapters:book.chapters.slice(1)},rows));
+});
+test('duplicate chapters, redirected pages and locked entries are never accepted',async t=>{
+ const dir=await tmp(t);
+ const d=createDownloads(dir,async(url,mode)=>mode==='catalog'?{url,html:list([1,2,3])+'<a class="vip" href="/truyen/980/104">Chương 4</a>'}:
+  {url:url.endsWith('103')?dth+'/107':url,html:wrap(1)},0);
+ const plan=await d.scan(dth);const j=await d.begin(plan.id,0,3);
+ await d.step(j.id,0);
+ await assert.rejects(d.step(j.id,1),/trùng/);
+ await assert.rejects(d.step(j.id,2),/chuyển hướng/);
+ await assert.rejects(d.step(j.id,3),/khóa/);
+ assert.equal((await d.take(j.id)).length,1);
+});

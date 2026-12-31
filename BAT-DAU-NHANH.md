@@ -1,11 +1,19 @@
-# Truyện Audio Desktop 1.5.5 cho máy ít RAM
+# Truyện Audio Desktop 1.6.0 cho máy ít RAM
 
 ## Cài và nghe
 
 1. Trong bản cũ, vào **Cài đặt → Xuất dữ liệu**, chọn ZIP và TXT rồi xuất ra thư mục riêng. Đóng ứng dụng.
-2. Mở **Truyen-Audio-Setup-1.5.5.exe**. Nếu tải ZIP trên GitHub thì giải nén trước. Bản Portable có thể chạy trực tiếp.
+2. Mở **Truyen-Audio-Setup-1.6.0.exe**. Nếu tải ZIP trên GitHub thì giải nén trước. Bản Portable có thể chạy trực tiếp.
 3. Mở truyện, chọn chương và bấm **Phát** một lần. Ứng dụng giữ giọng đã chọn trên 1.5.4. Chọn phiên bản tự nhiên hoặc một giọng nữ khác ở mục **Giọng đọc** nếu thích.
 4. Để đọc qua nhiều chương, bật **Cài đặt → Tự động chuyển chương** và tắt hẹn giờ. **Nghe thử 3 câu** chỉ dùng để kiểm tra chất giọng và đo tốc độ.
+
+## Tải bộ truyện
+
+1. Vào **Thêm truyện → Tải cả bộ**. Dán link truyện hoặc một chương trên nguồn được hỗ trợ. Bấm **Tải cả bộ**. Muốn tải ít chương trước, bấm **Xem mục lục và chọn khoảng**. Hai ô số dùng thứ tự trên danh sách.
+2. Kiểm tra tổng số mục, số bị thiếu, bị trùng hoặc có khóa. App chỉ tải nội dung công khai bạn có quyền sử dụng. Tải tuần tự để hạn chế dùng RAM. Nếu nguồn yêu cầu thao tác, cửa sổ trang gốc sẽ hiện ra. Kiểm tra tên miền trước khi tiếp tục.
+3. Bấm **Tạm dừng**, rồi **Tải tiếp** kể cả sau khi đóng và mở lại app. Chương đang tải có thể phải tải lại. Mỗi lần giữ một bộ tải dở trên máy. Bản sao ZIP chỉ chứa các truyện đã lưu vào thư viện.
+4. Nếu không tải được hết, có thể chọn **Lưu phần đã tải**. Mở **Thư viện → Cập nhật chương mới** ngay trên thẻ truyện để bổ sung mục còn thiếu. Giữ nguyên các tiêu đề chương khi chỉnh sửa để app nhận ra từng chương.
+5. Nếu website chỉ trả lời nhắc, yêu cầu xác minh hoặc không cho tải, app có thể phải dừng. Với chương riêng lẻ, dùng **Đường dẫn website → Dán nội dung chương và giữ URL nguồn**.
 
 ## Khi máy chậm
 

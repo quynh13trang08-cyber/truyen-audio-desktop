@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('audioAPI', {
   saveProgress:data=>ipcRenderer.invoke('library:progress',data),
   saveLibrary: data => ipcRenderer.invoke('library:save', data),
   openTextFile: (encoding,again) => ipcRenderer.invoke('file:open-text',encoding,again),
+  books: Object.fromEntries(['scan','begin','step','take','resume','discard','close','show'].map(name=>[name,(...args)=>ipcRenderer.invoke('books:'+name,...args)])),
+  onBookNotice: callback=>ipcRenderer.on('books:notice',(_event,message)=>callback(message)),
   importWebsite: (url, options) => ipcRenderer.invoke('web:import', url, options),
   getTtsStatus: () => ipcRenderer.invoke('tts:status'),
   connectGoogle: details => ipcRenderer.invoke('tts:connect', details),

@@ -277,7 +277,7 @@ function sourceProfile(rawUrl) {
     name: 'Dịch Tiếng Hoa', id: 'dth',
     isListing: !path || /^\/truyen\/\d+$/.test(path)
   };
-  if (host === 'sangtacviet.com') return {
+  if (['sangtacviet.com','sangtacviet.app'].includes(host)) return {
     name: 'Sáng Tác Việt', id: 'stv',
     isListing: !path || /^\/truyen\/[^/]+\/\d+\/\d+$/.test(path)
   };
@@ -312,6 +312,8 @@ function extractWebsiteChapter(html, pageUrl, options = {}) {
     const title=out.title.trim().normalize('NFC');
     if(/^(chương|hồi|tập|quyển|phần)\s+\d/iu.test(title) && paragraphs[0].trim().normalize('NFC')===title &&
        paragraphs.slice(1).join('\n\n').length>=80)out.content=paragraphs.slice(1).join('\n\n');
+    if(/(?:nhấp|bấm|click) (?:vào )?(?:đây )?để tải (?:nội dung |lại )?chương|đang tải (?:nội dung|chương)\s*[.…]|tải chương (?:thất bại|không thành công)|đăng nhập để (?:xem|đọc|mở) (?:tiếp|chương)|vui lòng mở khóa chương|chương này (?:đã bị khóa|yêu cầu trả phí)/iu.test(out.content))throw Error('Trang chưa hiện nội dung chương. Hãy kiểm tra tại cửa sổ nguồn.');
+    if(profile.id==='stv' && out.content.length<500 && /đọc trên web để có chất lượng|nội dung chưa được tải/iu.test(out.content))throw Error('Sáng Tác Việt chưa tải chương.');
     return out;
   };
   if (mode === 'strict') return finish({ ...extractStrict(html,pageUrl), method: 'strict', methodLabel: 'Hai cụm điều hướng' });
@@ -334,7 +336,10 @@ function extractWebsiteChapter(html, pageUrl, options = {}) {
     return finish({ title, content: result.content, method: 'selector', methodLabel: 'CSS selector: ' + selector });
   }
   const candidates = new Map();
-  const selectors=profile.id==='stv'?['#content-container',...SELECTORS]:SELECTORS;
+  const host=new URL(pageUrl).hostname.replace(/^www\./,'');
+  const extra=profile.id==='stv'?['#maincontent','#content-container']:host==='vi.wikisource.org'?['.prose']:
+    host==='truyenhh3d.com'?['article.art']:['truclamtruyen.com','me.truclamtruyen.com'].includes(host)?['#noi-dung-chuong']:[];
+  const selectors=[...extra,...SELECTORS];
   for (const selector of selectors) {
     const matches = $(selector).toArray();
     if (matches.length > 12) continue;
@@ -347,9 +352,19 @@ function extractWebsiteChapter(html, pageUrl, options = {}) {
   const ranked = [...candidates.values()].sort((a,b) => b.content.length - a.content.length);
   // A duplicate wrapper may contain the exact same chapter; reject distinct
   // plausible chapter regions instead of concatenating them or guessing.
-  const best = ranked[0];
+  // Prefer the exact nested body over a wrapper that renders a second copy for mobile.
+  let best = ranked[0];
+  for(const item of ranked){
+    if(item===best)continue;
+    if(best.content===item.content+'\n\n'+item.content && $(best.node).find(item.node).length)best=item;
+  }
+  if(profile.id==='stv'){
+    const primary=ranked.find(r=>r.selector==='#maincontent');
+    if(primary)best=primary;
+    else if($('#maincontent').length)throw Error('Sáng Tác Việt chưa tải nội dung chương.');
+  }
   if (best) {
-    const alternatives = ranked.filter(x => x !== best && x.content !== best.content && !best.content.includes(x.content) && x.content.length >= best.content.length * 0.55);
+    const alternatives = ranked.filter(x => x !== best && x.content !== best.content && !x.content.includes(best.content) && !best.content.includes(x.content) && x.content.length >= best.content.length * 0.55);
     if (!alternatives.length) {
       return finish({ title, content: best.content, method: 'auto', methodLabel: (profile.id === 'generic' ? '' : profile.name + ' · ') + 'Vùng nội dung: ' + best.selector });
     }
@@ -360,4 +375,4 @@ function extractWebsiteChapter(html, pageUrl, options = {}) {
       'Không nhận diện được vùng chương. Hãy thử CSS selector (ví dụ #chapter-content) hoặc dán văn bản. App không lấy toàn trang.');
   }
 }
-module.exports = { extractWebsiteChapter, extractStrict, normalizeText, sourceProfile };
+module.exports = { isBlocked, extractWebsiteChapter, extractStrict, normalizeText, sourceProfile };

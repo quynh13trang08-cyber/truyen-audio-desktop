@@ -47,7 +47,7 @@ function createWindow() {
   });
 
   const win = mainWindow;
-  win.on('closed', () => offlineVoice.stop());
+  win.on('closed', () => {reading.close();offlineVoice.stop();});
   let closing = false, allowClose = false;
   win.on('close', event => {
     if (allowClose || win.webContents.isDestroyed()) return;
@@ -501,6 +501,13 @@ ipcMain.handle('web:import', async (_event, rawUrl, options) => {
   const timeout = setTimeout(() => controller.abort(), 25000);
   try {
     let url = await validatePublicUrl(rawUrl);
+    const profile=sourceProfile(url.href);
+    if(!profile.isListing&&profile.id!=='generic'){
+      try{
+        const view=await reading.read(url.href,'chapter',bookSpec(url.href));
+        return {...extractWebsiteChapter(view.html,view.url,options),sourceUrl:view.url};
+      }finally{reading.close();}
+    }
     let response;
     for (let redirects = 0; redirects <= 5; redirects++) {
       const profile = sourceProfile(url.toString());
@@ -531,6 +538,55 @@ ipcMain.handle('web:import', async (_event, rawUrl, options) => {
     throw new Error(error.message || 'Không thể tải nội dung website.');
   } finally { clearTimeout(timeout); }
 });
+
+const {createDownloads}=require('./book-download');
+const {createReadingWindow}=require('./reading-window');
+const {bookSpec}=require('./book-source');
+const reading=createReadingWindow({BrowserWindow,session:require('electron').session,validate:validatePublicUrl,owner:()=>mainWindow,
+  notify:message=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('books:notice',message);}});
+app.on('before-quit',reading.close);
+let downloadService;
+function downloads(){
+  return downloadService ||= createDownloads(path.join(app.getPath('userData'),'book-download'),loadBookPage);
+}
+
+async function loadBookPage(link,kind,spec,entry){
+  if(spec.dynamic)return reading.read(link,kind,spec,entry);
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),25000);
+  try{
+    let url=await validatePublicUrl(link);
+    for(let i=0;i<=5;i++){
+      if(url.origin!==spec.origin)throw Error('Website chuyển sang tên miền khác. Hãy dùng link đích.');
+      const response=await net.fetch(url.href,{method:'GET',redirect:'manual',credentials:'omit',signal:controller.signal,
+        headers:{'User-Agent':'TruyenAudioDesktop/'+require('../package.json').version,'Accept':'text/html,application/xhtml+xml','Accept-Language':'vi,en;q=0.8'}});
+      if(!response.ok){
+        const location=response.headers.get('location');
+        await response.body?.cancel();
+        if(location&&[301,302,303,307,308].includes(response.status)){
+          url=await validatePublicUrl(new URL(location,url).href);continue;
+        }
+        throw Error('Không tải được trang (HTTP '+response.status+').');
+      }
+      if(!/text\/html|application\/xhtml/i.test(response.headers.get('content-type')||'')){
+        await response.body?.cancel();throw Error('Website không trả về HTML.');
+      }
+      return {html:await readLimitedText(response),url:url.href};
+    }
+    throw Error('Trang chuyển hướng quá nhiều lần.');
+  }catch(e){if(controller.signal.aborted)throw Error('Quá thời gian tải trang.');throw e;}
+  finally{clearTimeout(timer);}
+}
+for(const name of ['scan','begin','step','take','resume','discard','close','show']){
+  ipcMain.handle('books:'+name,async(event,...args)=>{
+    if(!mainWindow||event.sender!==mainWindow.webContents)throw Error('Cửa sổ không hợp lệ.');
+    if(name==='close'){reading.close();return;}
+    if(name==='show')return reading.show();
+    if(name==='discard')reading.close();
+    try{return await downloads()[name](...args);}
+    catch(e){if(name==='scan')reading.close();throw e;}
+  });
+}
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();

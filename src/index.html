@@ -108,6 +108,7 @@
             <button class="source-tab active" data-source="file" type="button">▧ Tải tệp TXT</button>
             <button class="source-tab" data-source="paste" type="button">▤ Dán nội dung</button>
             <button class="source-tab" data-source="url" type="button">↗ Đường dẫn website</button>
+            <button class="source-tab" data-source="book" type="button" id="bookTab">↓ Tải cả bộ</button>
           </div>
           <div class="source-pane active" id="source-file">
             <div class="file-drop" id="fileDrop"><div class="file-icon">TXT</div><strong id="fileName">Chưa chọn tệp truyện</strong><span>Hỗ trợ .txt, .md, .text · Tối đa 20 MB</span><button class="outline-btn" id="chooseFile" type="button">Chọn tệp từ máy tính</button></div>
@@ -128,7 +129,7 @@
           </div>
           <div class="source-pane" id="source-url">
             <label class="field-label" for="storyUrl">Địa chỉ website</label>
-            <div class="url-row"><input id="storyUrl" type="url" placeholder="https://example.com/truyen..." /><button class="outline-btn" id="fetchUrl" type="button">Lấy nội dung</button></div>
+            <div class="url-row"><input id="storyUrl" type="url" placeholder="https://example.com/truyen..." /><button class="outline-btn" id="fetchUrl" type="button">Lấy nội dung</button><button class="primary-btn" id="urlBook" type="button">Tải cả bộ</button></div>
             <p class="hint" id="webSourceHint">Dán đường dẫn một chương truyện.</p>
             <label class="field-label" for="webImportMode">Cách nhận diện nội dung</label>
             <select id="webImportMode"><option value="auto">Tự động – vùng chương hoặc điều hướng</option><option value="strict">Chính xác – hai cụm điều hướng như bản cũ</option><option value="selector">Thủ công – CSS selector</option></select>
@@ -138,7 +139,45 @@
             <button class="outline-btn" id="webManualPaste" type="button">Dán nội dung chương và giữ URL nguồn</button>
             <div id="webPreviewGroup" hidden><label class="field-label" for="webPreview">Xem trước và chỉnh sửa toàn bộ nội dung trước khi lưu</label><p class="hint" id="webPreviewInfo"></p><textarea id="webPreview" rows="12" placeholder="Nội dung chương"></textarea></div>
           </div>
-          <div class="form-footer"><span class="hint" id="addStatus">Truyện được lưu cục bộ trên máy, không cần Internet để nghe.</span><button class="primary-btn" id="saveStory" type="button">Lưu vào thư viện</button></div>
+          <div class="source-pane" id="source-book">
+            <div class="book-intro">
+              <div class="eyebrow">TẢI TRUYỆN TỪ WEBSITE</div>
+              <h3>Một đường dẫn cho cả bộ</h3>
+              <p class="hint">Dán link truyện, mục lục hoặc một chương. App tải lần lượt và tự lưu vào thư viện. Chỉ dùng nội dung bạn có quyền tải.</p>
+            </div>
+            <label class="field-label" for="bookUrl">Đường dẫn truyện</label>
+            <div class="url-row"><input type="url" id="bookUrl" placeholder="https://dichtienghoa.net/truyen/… hoặc https://sangtacviet.com/truyen/…" /></div>
+            <div class="book-tools">
+              <button type="button" class="primary-btn" id="bookAll">Tải cả bộ</button>
+              <button type="button" class="outline-btn" id="bookScan">Xem mục lục và chọn khoảng</button>
+              <button type="button" class="outline-btn" id="bookShow" hidden>Mở cửa sổ nguồn</button>
+              <button type="button" class="outline-btn" id="bookPause" hidden>Tạm dừng</button>
+            </div>
+            <div id="bookInfo" hidden>
+              <h3 id="bookName"></h3>
+              <div id="bookSummary" class="hint"></div>
+              <div id="bookWarning" role="status"></div>
+              <div class="book-tools" id="bookRange">
+                <label>Từ mục <input id="bookFirst" type="number" value="1" min="1"/></label>
+                <label>Đến mục <input id="bookLast" type="number" min="1"/></label>
+                <button type="button" class="primary-btn" id="bookStart">Tải khoảng đã chọn</button>
+              </div>
+              <p class="hint" id="bookEnds"></p>
+              <details><summary>Danh sách chương theo số thứ tự</summary><div id="bookRows"></div>
+                <div class="book-tools"><button class="text-btn" id="bookPrev" type="button">← Trước</button><span id="bookPage"></span><button class="text-btn" id="bookNext" type="button">Sau →</button></div>
+              </details>
+              <progress id="bookBar" aria-label="Tiến độ tải chương" max="1" value="0"></progress>
+              <div id="bookCounter" class="hint"></div>
+            </div>
+            <p id="bookStatus" role="status">Có thể cần xác minh trong cửa sổ nguồn. App không mở khóa chương trả phí.</p>
+            <div class="book-tools">
+              <button class="primary-btn" id="bookResume" type="button" hidden>Tải tiếp</button>
+              <button class="outline-btn" id="bookSave" type="button" hidden>Lưu phần đã tải</button>
+              <button class="text-btn" id="bookDiscard" type="button" hidden>Bỏ lượt tải</button>
+            </div>
+            <details id="bookProblems" hidden><summary id="bookErrorCount">Các chương cần kiểm tra</summary><div id="bookErrors"></div></details>
+          </div>
+          <div class="form-footer" id="singleFooter"><span class="hint" id="addStatus">Truyện được lưu cục bộ trên máy, không cần Internet để nghe.</span><button class="primary-btn" id="saveStory" type="button">Lưu vào thư viện</button></div>
         </div>
       </section>
 
@@ -234,6 +273,8 @@
   <script src="player-utils.js"></script>
   <script src="voice-options.js"></script>
   <script src="offline-player.js"></script>
+  <script src="book-merge.js"></script>
+  <script src="book-ui.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

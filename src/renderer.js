@@ -98,6 +98,7 @@ function activeStory() {
   return state.library.find(item => item.id === state.activeId) || null;
 }
 
+let bookUI=null;
 let libraryReady=false,restoring=false,saveInFlight=Promise.resolve(true);
 let progressTimer=null,writing=false;
 function warnSave(error){
@@ -301,7 +302,14 @@ function renderLibrary() {
     remove.addEventListener('click', () => deleteStory(item.id));
     storyCards.set(item,{fill,listen});
     actions.append(listen, remove);
-    card.append(icon, title, meta, progress, actions);
+    card.append(icon, title, meta, progress);
+    if(item.webBook?.url && Array.isArray(item.webBook.items) && bookUI){
+      const update=document.createElement('button');update.type='button';update.className='text-btn book-update';
+      update.textContent='Cập nhật chương mới · '+item.webBook.items.length+' đã tải';
+      update.addEventListener('click',event=>{event.stopPropagation();bookUI.update(item);});
+      card.append(update);
+    }
+    card.append(actions);
     card.addEventListener('dblclick', () => openStory(item.id, true));
     grid.append(card);
   });
@@ -700,9 +708,9 @@ function editorCurrent(){
   $('editorError').textContent='Truyện đã thay đổi. Hãy mở lại phần chỉnh sửa.';
   return null;
 }
-async function applyContentChange(story,content,action,{positions,undo=false}={}){
-  if(!story || !content.trim() || content.length>15*1024*1024){
-    const msg='Nội dung trống hoặc vượt giới hạn 15 triệu ký tự.';
+async function applyContentChange(story,content,action,{positions,undo=false,webBook=story?.webBook}={}){
+  if(!story || !content.trim() || content.length>(webBook?36:15)*1024*1024){
+    const msg='Nội dung trống hoặc vượt giới hạn '+(webBook?36:15)+' triệu ký tự.';
     if($('editorDialog').open)$('editorError').textContent=msg;else toast(msg);
     return false;
   }
@@ -714,9 +722,10 @@ async function applyContentChange(story,content,action,{positions,undo=false}={}
   let view=positions?.[1]??(active?map.remap(oldPos):progress);
   if(undo){
     const previous=history.pop();
+    if(previous.webBook)webBook=previous.webBook;
     progress=Math.min(content.length,Number(previous.progress)||0);view=progress;
   }else{
-    history.push({content:story.content,progress:story.progress||0,action,at:new Date().toISOString()});
+    history.push({content:story.content,...(story.webBook?{webBook:story.webBook}:{}),progress:story.progress||0,action,at:new Date().toISOString()});
     // Keep space for other stories. Only trim this story's oldest undo entries.
     const otherChars=state.library.reduce((n,s)=>n+(s===story?0:s.content.length+(s.editHistory||[]).reduce((a,h)=>a+h.content.length,0)),0);
     let budget=Math.min(16*1024*1024,76*1024*1024-otherChars-content.length);
@@ -725,7 +734,7 @@ async function applyContentChange(story,content,action,{positions,undo=false}={}
       if(budget<0 || history.length-i>30){history.splice(0,i+1);break;}
     }
   }
-  const candidate={...story,content,progress,editHistory:history,updatedAt:new Date().toISOString()};
+  const candidate={...story,...(webBook?{webBook}:{}),content,progress,editHistory:history,updatedAt:new Date().toISOString()};
   const library=state.library.map(item=>item===story?candidate:item);
   const queue=state.playQueue.map(item=>item.storyId===story.id?map.queueEntry(item):item).filter(Boolean);
   const dropped=state.playQueue.length-queue.length;
@@ -1475,7 +1484,7 @@ function refreshFileImportOptions() {
     $('saveStory').disabled=true;$('appendImportPreview').textContent=state.pendingFile.error;return;
   }
   const appendMode = $('fileImportMode').value === 'append';
-  $('storyTitleGroup').hidden = appendMode && isFilePane;
+  $('storyTitleGroup').hidden = currentSource()==='book' || (appendMode && isFilePane);
   $('appendTargetWrap').hidden = !appendMode;
   $('duplicateModeWrap').hidden = !appendMode;
   $('saveStory').textContent = appendMode && isFilePane ? 'Bổ sung chương vào truyện' : 'Lưu vào thư viện';
@@ -1667,6 +1676,8 @@ function setSource(source) {
   document.querySelectorAll('.source-tab').forEach(button => button.classList.toggle('active', button.dataset.source === source));
   document.querySelectorAll('.source-pane').forEach(pane => pane.classList.toggle('active', pane.id === `source-${source}`));
   if ($('fileImportOptions')) refreshFileImportOptions();
+  if($('singleFooter'))$('singleFooter').hidden=source==='book';
+  if(source==='book')$('storyTitleGroup').hidden=true;
 }
 
 function exitFocusMode() {
@@ -1753,6 +1764,7 @@ async function init() {
   });
   $('applyRulesCurrentStory').addEventListener('click', applyRulesToCurrentStory);
   await initRecovery(null);
+  if(window.audioAPI.books && typeof initBookUI==='function')bookUI=initBookUI();
   $('clearHistory').addEventListener('click',clearHistory);
   $('exportSelected').addEventListener('click', async () => {
     const wantZip = $('exportZipOption').checked;

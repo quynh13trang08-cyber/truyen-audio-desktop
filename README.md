@@ -1,4 +1,13 @@
-# Truyện Audio Desktop 1.5.5 · Thư viện và mốc nghe
+# Truyện Audio Desktop 1.6.0 · Tải truyện theo mục lục
+
+[Hướng dẫn sử dụng](BAT-DAU-NHANH.md)
+
+- Nhận diện một bộ từ đường dẫn, chọn khoảng theo thứ tự mục, tải tuần tự, báo chương trùng và thiếu, lưu từng chương hoàn thành vào thư mục tạm trước khi gộp. Sau khi gộp, mục cập nhật giữ chương đã sửa và chỉ bổ sung các đường dẫn chưa có. Nếu không đối chiếu được mục lục cũ, ứng dụng dừng để tránh ghi nhầm.
+- Dịch Tiếng Hoa và Sáng Tác Việt dùng cửa sổ trình duyệt riêng, không có cầu nối tới thư viện. Việc đọc phụ thuộc nội dung do website hiển thị. Không tự vượt xác minh, đăng nhập hay khóa nội dung. Các nguồn HTML có quy tắc riêng gồm Trúc Lâm Truyện, Wikisource tiếng Việt, Hang Truyện Chữ, Sách Hay Online và Truyện HH3D. Một số trang cần đường dẫn chương hoặc mục lục đầy đủ.
+- Giới hạn mỗi lượt gồm 20.000 liên kết, 200 trang mục lục, 36 × 1.048.576 ký tự khi ghép bộ và giới hạn tổng thể của thư viện. Lượt tải dở lưu riêng theo hồ sơ Windows. Nên sao lưu ZIP trước khi cập nhật.
+- Chạy `npm test`. Kiểm tra mạng tùy chọn trong hồ sơ Windows tạm bằng biến `TA_LIVE_BOOKS=1` khi đóng gói hoặc dấu `[verify-book-sites]` trong thông điệp commit chạy CI. Kiểm tra đọc mục lục và tối đa một chương công khai mỗi nguồn, chỉ ghi số liệu, không chia sẻ văn bản trong nhật ký. Kết quả truy cập web được báo riêng, không tính vào số bài kiểm thử tự động đạt.
+
+## Truyện Audio Desktop 1.5.5 · Thư viện và mốc nghe
 
 [Hướng dẫn Windows x64](BAT-DAU-NHANH.md)
 
