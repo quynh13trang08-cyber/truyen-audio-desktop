@@ -15,6 +15,7 @@ app.on('browser-window-created',(_e,win)=>{
     try {
       const verify=require('./verify-playback.cjs');
       const stats=await win.webContents.executeJavaScript('('+verify.toString()+')()',true);
+      stats.repairs=await require('./verify-repairs.cjs')(win,data);
       fs.writeFileSync(path.join(data,'qa-result.json'),JSON.stringify(stats));
       app.exit(0);
     } catch(err){console.error(err);app.exit(1);}

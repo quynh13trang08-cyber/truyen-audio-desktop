@@ -8,8 +8,8 @@ const root = path.resolve(__dirname, '..');
 const base = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/';
 const hub = 'https://huggingface.co/CakeByVPBank/piper-pgl-v4-vi_VN-version39_epoch39/resolve/8ea50134bea762f6a1faac671e1a33c41871289c/vi_VN-csa-voice-piper-v3-medium.onnx';
 const assets = [
-  ['voice.onnx', 0, '99424831c88afec929eba3aef83a1b3d92f261b0bdc771bc2458f7f1ba63b6d2', hub],
-  ['voice.json', 0, null, hub+'.json'],
+  ['voice.onnx', 77100991, '99424831c88afec929eba3aef83a1b3d92f261b0bdc771bc2458f7f1ba63b6d2', hub],
+  ['voice.json', 4917, '919c6f45f16e6549e5f72ae4961bf191abbb661830574e7786ab13da496a408e', hub+'.json'],
   ['lexicon-vi.txt', 403469, 'c9ba2697952d3bc68d3edb4faa83e6ba93d1d7ec799ee18db1c7b89d4163cddb'],
   ['vietnamese-tn.tar.bz2', 67428, '64c95ca7fe1f1f2800bc0c03aac0c70e268f53f314ea00bc9bf6e74cf8361737']
 ];
@@ -21,8 +21,7 @@ async function download(dir, [name, bytes, hash, url=base+name]) {
       if (!res.ok) throw Error(name + ' HTTP ' + res.status);
       const data = Buffer.from(await res.arrayBuffer());
       const digest=createHash('sha256').update(data).digest('hex');
-      if ((bytes && data.length!==bytes) || (hash && digest!==hash) ||
-          (!hash && (name!=='voice.json'||data.length>20000))) {
+      if (data.length!==bytes || digest!==hash) {
         throw Error('Unexpected content for ' + name);
       }
       await fs.writeFile(path.join(dir, name), data);

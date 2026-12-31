@@ -98,34 +98,63 @@
       warnings.push('Truyện đích chưa có tiêu đề chương nhận diện được; nội dung cũ được giữ nguyên ở đầu và không thể đối chiếu trùng với các chương cũ.');
     }
 
-    for (const incoming of incomingBlocks) {
-      if (!incoming.key) {
-        blocks.push(incoming);
-        addedCount++;
-        continue;
-      }
-      const existingIndex = blocks.findIndex(block => block.key === incoming.key);
-      if (existingIndex < 0) {
-        blocks.push(incoming);
-        addedCount++;
-        continue;
-      }
-      const existingBlock = blocks[existingIndex];
-      if (normalizeBody(existingBlock.text) === normalizeBody(incoming.text)) {
-        exactDuplicateCount++;
-      } else if (mode === 'replace') {
-        blocks[existingIndex] = incoming;
-        replacedCount++;
-      } else {
-        skippedConflictCount++;
-      }
+    const structural=/^(quyển|tập|phần)\s/iu;
+    const together=[...blocks,...incomingBlocks];
+    const volumeMode=together.some(b=>structural.test(b.title)) &&
+      together.some(b=>/^(chương|chapter|hồi)\s/iu.test(b.title));
+    const groups=[{header:null,rows:[]}];
+    let group=groups[0];
+    for(const b of blocks){
+      if(volumeMode && structural.test(b.title)){
+        group={header:b,rows:[]};groups.push(group);
+      }else group.rows.push(b);
     }
-
-    const allNumbered = blocks.length > 1 && blocks.every(block => Number.isFinite(block.order));
-    if (allNumbered) {
-      blocks = blocks.map((block, index) => ({ ...block, _originalIndex: index }))
-        .sort((a, b) => a.order - b.order || a._originalIndex - b._originalIndex)
-        .map(({ _originalIndex, ...block }) => block);
+    const changes=[];
+    const describe=(action,title)=>{if(changes.length<12)changes.push(action+' · '+title);};
+    const append=(incoming,list)=>{
+      const matches=incoming.key?list.filter(existing=>existing.key===incoming.key):[];
+      if(!matches.length){
+        list.push(incoming);addedCount++;describe('Thêm',incoming.title);
+      }else if(matches.some(b=>normalizeBody(b.text)===normalizeBody(incoming.text))){
+        exactDuplicateCount++;
+      }else if(matches.length===1 && mode==='replace'){
+        list[list.indexOf(matches[0])]=incoming;
+        replacedCount++;describe('Thay',incoming.title);
+      }else{
+        skippedConflictCount++;
+        if(matches.length>1)warnings.push('Nhiều chương trùng tên, giữ nguyên '+incoming.title+'.');
+      }
+    };
+    if(groups.length>1 && !structural.test(incomingBlocks[0]?.title||''))
+      warnings.push('Tệp không ghi quyển ở đầu. Các chương đầu sẽ vào '+group.header.title+'.');
+    for(const incoming of incomingBlocks){
+      if(volumeMode && structural.test(incoming.title)){
+        const matches=groups.filter(g=>g.header?.key===incoming.key);
+        if(matches.length>1)throw Error('Có nhiều phần cùng tên '+incoming.title+'. Hãy phân biệt tên từng phần trước khi nhập.');
+        group=matches[0];
+        if(!group){
+          group={header:incoming,rows:[]};groups.push(group);
+          addedCount++;describe('Thêm',incoming.title);
+        }else if(normalizeBody(incoming.text) && normalizeBody(group.header.text)!==normalizeBody(incoming.text)){
+          if(mode==='replace'){group.header=incoming;replacedCount++;describe('Thay',incoming.title);}
+          else skippedConflictCount++;
+        }else exactDuplicateCount++;
+      }else append(incoming,group.rows);
+    }
+    let allNumbered=false;
+    blocks=[];
+    for(const part of groups){
+      if(part.header)blocks.push(part.header);
+      const rows=part.rows;
+      const sameKind=new Set(rows.map(b=>/^(\S+)/u.exec(b.key||'')?.[1])).size===1;
+      if(rows.length>1 && sameKind && rows.every(b=>Number.isFinite(b.order)) &&
+          new Set(rows.map(b=>b.order)).size===rows.length){
+        rows.sort((a,b)=>a.order-b.order);
+        allNumbered=true;
+      }else if(rows.length>1 && rows.some(b=>Number.isFinite(b.order))){
+        warnings.push('Giữ thứ tự gốc trong '+(part.header?.title||'phần này')+' vì số chương không rõ hoặc bị trùng.');
+      }
+      blocks.push(...rows);
     }
 
     const rebuilt = [];
@@ -141,7 +170,7 @@
       exactDuplicateCount,
       skippedConflictCount,
       duplicateCount: exactDuplicateCount + skippedConflictCount,
-      warnings,
+      warnings,changes,
       sortedByChapterNumber: allNumbered
     };
   }

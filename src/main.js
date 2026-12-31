@@ -21,7 +21,7 @@ const { lookup } = require('node:dns/promises');
 const { isIP } = require('node:net');
 const { sanitizeFileBaseName, formatStoryTxt, formatAllStoriesTxt } = require('./export-utils');
 
-const { createLibraryStore, MAX_BYTES } = require('./library-store');
+const { createLibraryStore, MAX_BYTES, atomicWrite } = require('./library-store');
 const { createAudioCache } = require('./audio-cache');
 const { readBackupZip } = require('./backup-utils');
 
@@ -84,22 +84,27 @@ function dataFile() {
 ipcMain.handle('library:load', () => store().load());
 ipcMain.handle('library:save', (_event, data) => store().save(data));
 
-ipcMain.handle('file:open-text', async () => {
-  const result = await dialog.showOpenDialog(mainWindow, {
-    title: 'Chọn tệp truyện',
-    properties: ['openFile'],
-    filters: [{ name: 'Tệp văn bản', extensions: ['txt', 'md', 'text'] }]
-  });
-  if (result.canceled || !result.filePaths[0]) return null;
-  const filePath = result.filePaths[0];
-  const stat = await fs.stat(filePath);
-  if (stat.size > 20 * 1024 * 1024) throw new Error('Tệp vượt quá giới hạn 20 MB.');
-  const content = (await fs.readFile(filePath, 'utf8')).replace(/^\uFEFF/, '');
-  return { name: path.basename(filePath).replace(/\.(txt|md|text)$/i, ''), content };
+const {decodeTextFile}=require('./text-file');
+ipcMain.handle('library:progress',(_event,data)=>store().saveProgress(data));
+ipcMain.handle('app:version',()=>require('../package.json').version);
+let selectedText=null;
+ipcMain.handle('file:open-text',async (_event,encoding='auto',again=false)=>{
+  if(!again){
+    const result=await dialog.showOpenDialog(mainWindow,{
+      title:'Chọn tệp truyện',properties:['openFile'],
+      filters:[{name:'Tệp văn bản',extensions:['txt','md','text']}]
+    });
+    if(result.canceled || !result.filePaths[0])return null;
+    selectedText=result.filePaths[0];
+  }
+  if(!selectedText)throw Error('Hãy chọn lại tệp văn bản.');
+  const filePath=selectedText;
+  if((await fs.stat(filePath)).size>20*1024*1024)throw Error('Tệp vượt quá giới hạn 20 MB.');
+  const bytes=await fs.readFile(filePath);
+  const name=path.basename(filePath).replace(/\.(txt|md|text)$/i,'');
+  try{return {name,...decodeTextFile(bytes,encoding)};}
+  catch(e){return {name,content:'',error:e.message};}
 });
-
-
-
 function crc32(buffer) {
   let crc = 0xffffffff;
   for (const byte of buffer) {
@@ -187,29 +192,42 @@ ipcMain.handle('backup:export-zip', async () => {
     settings: data.settings && typeof data.settings === 'object' ? data.settings : {}
   };
   const zip = makeZip([{ name: 'backup.json', data: JSON.stringify(backup) }]);
-  await fs.writeFile(result.filePath, zip);
+  await atomicWrite(result.filePath, zip);
   return { canceled: false, filePath: result.filePath, stories: backup.library.length, bytes: zip.length };
 });
 
-ipcMain.handle('backup:restore-zip', async () => {
-  const selected = await dialog.showOpenDialog(mainWindow, {
-    title: 'Chọn bản sao lưu Truyện Audio Desktop', properties: ['openFile'],
-    filters: [{ name: 'Bản sao lưu ZIP', extensions: ['zip'] }]
-  });
-  if (selected.canceled || !selected.filePaths[0]) return { canceled: true };
-  const file = selected.filePaths[0];
-  if ((await fs.stat(file)).size > MAX_BYTES + 1024 * 1024) throw new Error('ZIP quá lớn.');
-  const data = readBackupZip(await fs.readFile(file));
-  const confirmation = await dialog.showMessageBox(mainWindow, {
-    type: 'warning', buttons: ['Hủy', 'Khôi phục'], defaultId: 0, cancelId: 0,
-    message: 'Thay thế thư viện hiện tại bằng bản sao lưu gồm ' + data.library.length + ' truyện?',
-    detail: 'Thư viện trước khi khôi phục được lưu thành library.json.bak.'
-  });
-  if (confirmation.response !== 1) return { canceled: true };
-  await store().save(data);
-  return { canceled: false, stories: data.library.length };
+ipcMain.handle('backup:list',()=>store().snapshots());
+ipcMain.handle('backup:folder',async()=>{
+  const error=await shell.openPath(app.getPath('userData'));
+  if(error)throw Error(error);
 });
-
+ipcMain.handle('backup:restore-zip',async(_event,snapshot)=>{
+  let data;
+  if(snapshot){
+    data=await store().readSnapshot(snapshot);
+  }else{
+    const selected=await dialog.showOpenDialog(mainWindow,{
+      title:'Chọn bản sao lưu Truyện Audio Desktop',properties:['openFile'],
+      filters:[{name:'Bản sao lưu ZIP',extensions:['zip']}]
+    });
+    if(selected.canceled||!selected.filePaths[0])return {canceled:true};
+    const file=selected.filePaths[0];
+    if((await fs.stat(file)).size>MAX_BYTES+1024*1024)throw Error('ZIP quá lớn.');
+    data=readBackupZip(await fs.readFile(file));
+  }
+  const current=await store().load().catch(()=>null);
+  const canMerge=!!current?.library.length;
+  const options=canMerge?['Hủy','Gộp truyện','Thay thế']:['Hủy','Khôi phục'];
+  const preview=data.library.slice(0,4).map(x=>'• '+x.title.slice(0,90)).join('\n');
+  const answer=await dialog.showMessageBox(mainWindow,{
+    type:'warning',buttons:options,defaultId:0,cancelId:0,
+    message:'Bản sao có '+data.library.length+' truyện. '+(current?'Máy đang có '+current.library.length+' truyện.':'Thư viện hiện tại không đọc được.'),
+    detail:preview+'\n\n'+(canMerge?'Gộp giữ cài đặt hiện tại, bỏ qua truyện trùng tên và nội dung. Thay thế dùng cả truyện và cài đặt trong bản sao.\n\n':'')+
+      'Dữ liệu hiện có được sao riêng trong thư mục recovery trước khi khôi phục.'
+  });
+  if(answer.response<1)return {canceled:true};
+  return {canceled:false,...await store().restore(data,canMerge&&answer.response===1?'merge':'replace')};
+});
 async function readLibraryForExport() {
   const data = await store().load();
   return data.library.filter(story => story && typeof story.title === 'string' && typeof story.content === 'string');
@@ -417,9 +435,11 @@ ipcMain.handle('tts:clear-key', async () => {
   await fs.rm(ttsCredentialsFile(), { force: true });
   return { configured: false };
 });
-ipcMain.handle('tts:test-key', async () => {
-  await googleSynthesize({ text: 'Xin chào, đây là giọng đọc thử của Truyện Audio.', engine: 'google-standard', voice: 'vi-VN-Standard-A', rate: 1 }, true);
-  return { success: true };
+ipcMain.handle('tts:test-key', async (_event,options={}) => {
+  const engine=options.engine==='google-ai'?'google-ai':'google-standard';
+  const voice=options.voice || (engine==='google-ai'?'vi-VN-Chirp3-HD-Aoede':'vi-VN-Standard-A');
+  await googleSynthesize({text:'Xin chào, đây là giọng đọc thử của Truyện Audio.',engine,voice,rate:1},true);
+  return {success:true,voice};
 });
 ipcMain.handle('tts:synthesize', async (_event, options) => {
   if (!options || typeof options !== 'object') throw new Error('Yêu cầu chuyển giọng không hợp lệ.');
@@ -487,7 +507,7 @@ ipcMain.handle('web:import', async (_event, rawUrl, options) => {
       if (profile.isListing) throw new Error('Hãy mở một chương cụ thể trên ' + profile.name + ' rồi sao chép URL chương.');
       response = await net.fetch(url.toString(), {
         method: 'GET', redirect: 'manual', credentials: 'omit', signal: controller.signal,
-        headers: { 'User-Agent': 'TruyenAudioDesktop/1.5.3', 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'vi,en;q=0.8' }
+        headers: { 'User-Agent': 'TruyenAudioDesktop/'+require('../package.json').version, 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'vi,en;q=0.8' }
       });
       if (![301,302,303,307,308].includes(response.status)) break;
       const location = response.headers.get('location');

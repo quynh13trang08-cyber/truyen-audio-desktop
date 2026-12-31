@@ -21,7 +21,7 @@ async function verifyPlayback() {
     voices.push([v.profile,Math.round(v.duration*100)/100]);
   }
   const sampleBook='Chương 1: Ngày mưa\nChiều nay, trời bỗng đổ mưa.\n“Em về rồi à?” Anh mỉm cười.\n***\nNgoài sân, tiếng mưa rơi tí tách trên những chiếc lá xanh.\n\nChương 2: Bình minh\nMột ngày mới bắt đầu. Nắng xuyên qua kẽ lá.\nCô gái khẽ cười rồi bước ra đường.';
-  addStory('Đọc liên tục',sampleBook,'paste');
+  await addStory('Đọc liên tục',sampleBook,'paste');
   openSelectedChapter(0);
   let seen=new Set(),completed=[],preloads=0,simulateLow=false,missEnded=false;
   const play=offline.playClip, load=offline.load,preload=offline.preload;

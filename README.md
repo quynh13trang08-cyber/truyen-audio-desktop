@@ -1,4 +1,20 @@
-# Truyện Audio Desktop 1.5.4 · Đọc truyện liên tục bằng giọng nữ
+# Truyện Audio Desktop 1.5.5 · Thư viện và mốc nghe
+
+[Hướng dẫn Windows x64](BAT-DAU-NHANH.md)
+
+- Bản này giữ các giọng và cách tạo âm thanh của 1.5.4. Mục tiêu là sửa lỗi lưu thư viện, nhập truyện, sửa văn bản và điều hướng.
+- Chỉ xác nhận thêm, xóa, sửa, hoàn tác hoặc bổ sung khi đã ghi được xuống đĩa. Thao tác thất bại giữ bản vừa nhập để thử lại. Khi chưa lưu được cài đặt, màn hình hiển thị cảnh báo và nút thử lại.
+- Lưu mốc nghe khoảng 15 giây một lần vào tệp nhỏ gắn với phiên bản thư viện. Chỉ xem chương sẽ giữ nguyên mốc nghe. Lưu đầy đủ trước khi xuất và khi đóng ứng dụng.
+- Khôi phục ZIP ngay khi không mở được thư viện. Có thể gộp hoặc thay thế khi đã có truyện. Trước khi thay đổi, thư mục recovery giữ bản độc lập với tệp .bak. Các bản này chiếm thêm dung lượng cho đến khi người dùng tự dọn.
+- Nhập UTF-8, UTF-16 LE/BE, chọn Windows-1258 thủ công. Xem trước văn bản và thay đổi từng chương. Sắp chương trong từng quyển, nhớ vị trí nghe và cập nhật hàng đợi sau khi sửa. Khi thiếu tiêu đề quyển, hiển thị cảnh báo trước khi thêm vào quyển cuối.
+- Giới hạn lịch sử mỗi truyện tối đa 30 lần và 16 × 1.048.576 ký tự nội dung cũ, có thể ít hơn khi thư viện gần đầy. Có nút dọn riêng cho truyện đang mở.
+- Khi đọc hết một phần TXT, ứng dụng ưu tiên hẹn giờ, sau đó đến hàng đợi, sau đó mới tự chuyển sang phần kế tiếp cùng bộ nếu được bật.
+- Thử kết nối Google bằng giọng được chọn, bỏ qua bộ nhớ đệm. Bổ sung nhận dạng vùng nội dung Sáng Tác Việt nếu trang trả sẵn văn bản. Với nội dung dựng bằng JavaScript, có thể dán văn bản và lưu URL.
+- Kiểm thử Windows dùng hồ sơ tạm, truyện tự tạo, tệp UTF-16 và bản sao ZIP. Không đăng nhập Google hoặc sử dụng thư viện cá nhân.
+
+## Ghi chú phiên bản trước
+
+## Truyện Audio Desktop 1.5.4 · Đọc truyện liên tục bằng giọng nữ
 
 [Hướng dẫn cho Windows x64](BAT-DAU-NHANH.md)
 

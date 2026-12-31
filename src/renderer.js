@@ -98,45 +98,144 @@ function activeStory() {
   return state.library.find(item => item.id === state.activeId) || null;
 }
 
-let libraryReady = false, restoring = false, saveInFlight = Promise.resolve(true);
-let progressTimer = null;
-async function flushLibrary() {
-  if (!libraryReady || restoring) throw new Error('Thư viện chưa sẵn sàng để lưu.');
-  clearTimeout(state.saveTimer); state.saveTimer = null;
-  clearTimeout(progressTimer); progressTimer = null;
-  if (activeStory()) activeStory().progress = state.position;
-  const previous = saveInFlight;
-  const operation = previous.catch(() => {}).then(() =>
-    window.audioAPI.saveLibrary({ library: state.library, settings: state.settings }));
-  saveInFlight = operation;
-  return operation;
+let libraryReady=false,restoring=false,saveInFlight=Promise.resolve(true);
+let progressTimer=null,writing=false;
+function warnSave(error){
+  $('saveWarningText').textContent='Chưa lưu dữ liệu. '+error.message;
+  $('saveWarning').hidden=false;
 }
-function persistNow() {
-  if (!libraryReady || restoring) return Promise.resolve(false);
-  return flushLibrary().catch(error => { toast('Không lưu được dữ liệu: ' + error.message); return false; });
+function queuedWrite(operation){
+  const task=saveInFlight.catch(()=>{}).then(operation);
+  saveInFlight=task;
+  return task;
 }
-function scheduleSave() {
-  if (!libraryReady || restoring) return;
+function clearSaveTimers(){
+  clearTimeout(state.saveTimer);state.saveTimer=null;
+  clearTimeout(progressTimer);progressTimer=null;
+}
+async function flushLibrary(){
+  if(!libraryReady||restoring||writing)throw Error('Đang cập nhật thư viện. Vui lòng chờ.');
+  clearSaveTimers();
+  await queuedWrite(()=>window.audioAPI.saveLibrary({library:state.library,settings:state.settings}));
+  $('saveWarning').hidden=true;
+  return true;
+}
+async function persistNow(){
+  if(!libraryReady||restoring||writing)return false;
+  try{return await flushLibrary();}catch(error){warnSave(error);return false;}
+}
+function scheduleSave(){
+  if(!libraryReady||restoring||writing)return;
   clearTimeout(state.saveTimer);
-  state.saveTimer = setTimeout(() => { persistNow(); }, 900);
+  state.saveTimer=setTimeout(persistNow,900);
 }
-function scheduleProgressSave() {
-  if (!libraryReady || restoring || progressTimer) return;
-  progressTimer = setTimeout(() => { progressTimer = null; persistNow(); }, 15000);
+function scheduleProgressSave(){
+  if(!libraryReady||restoring||writing||progressTimer)return;
+  progressTimer=setTimeout(async()=>{
+    progressTimer=null;
+    if(!window.audioAPI.saveProgress)return persistNow();
+    try{
+      const written=await queuedWrite(()=>window.audioAPI.saveProgress({
+        rows:state.library.map(s=>({id:s.id,position:s.progress||0,time:s.lastPlayedAt})),
+        lastPlayedId:state.settings.lastPlayedId
+      }));
+      if(!written)await persistNow();
+    }catch(error){warnSave(error);}
+  },15000);
 }
-window.audioAPI.onFlushRequest(async () => {
-  try {
-    if (!libraryReady) { window.audioAPI.flushResult(true); return; }
+// Build changes separately. Only replace the visible state after the disk write succeeds.
+async function commitChange(library,queue=state.playQueue){
+  if(writing || restoring || !libraryReady)return false;
+  writing=true;
+  clearSaveTimers();
+  $('appShell').inert=true;
+  $('editorDialog').inert=true;
+  const settings={...state.settings,playQueue:queue.map(q=>({...q}))};
+  if(!library.some(s=>s.id===settings.lastPlayedId))delete settings.lastPlayedId;
+  try{
+    const ok=await queuedWrite(()=>window.audioAPI.saveLibrary({library,settings}));
+    if(ok!==true)throw Error('Máy chưa xác nhận ghi tệp.');
+    state.library=library;state.settings=settings;state.playQueue=queue;
+    $('saveWarning').hidden=true;
+    return true;
+  }catch(error){
+    const msg='Chưa lưu thay đổi. '+error.message+' Hãy thử lại.';
+    if($('editorDialog').open)$('editorError').textContent=msg;
+    else if(state.activeView==='add'){
+      state.failedDraft=true;
+      $('addStatus').textContent=msg;$('addStatus').classList.add('failed');
+    }else toast(msg);
+    return false;
+  }finally{
+    writing=false;
+    $('appShell').inert=false;$('editorDialog').inert=false;
+  }
+}
+window.audioAPI.onFlushRequest(async()=>{
+  try{
+    if(!libraryReady || restoring){window.audioAPI.flushResult(true);return;}
+    if(writing)await saveInFlight;
+    if(state.failedDraft || ($('editorDialog').open && $('editorError').textContent))throw Error('Chưa lưu chỉnh sửa.');
     stopSpeech(false);
     await flushLibrary();
     window.audioAPI.flushResult(true);
-  } catch { window.audioAPI.flushResult(false); }
+  }catch{window.audioAPI.flushResult(false);}
 });
+async function recoverLibrary(name){
+  if(restoring||writing)return;
+  if(state.failedDraft && !confirm('Nội dung nhập chưa lưu sẽ mất khi khôi phục. Tiếp tục?'))return;
+  const notice=libraryReady?$('backupStatus'):$('rescueError');
+  if(libraryReady)stopSpeech(false);
+  $('appShell').inert=$('rescue').inert=true;
+  let success=false;
+  try{
+    if(libraryReady)await flushLibrary();
+    restoring=true;
+    const result=await window.audioAPI.restoreBackupZip(name);
+    if(!result.canceled){success=true;location.reload();}
+  }catch(e){notice.textContent=e.message;}
+  finally{
+    if(!success){restoring=false;$('appShell').inert=$('rescue').inert=false;}
+  }
+}
+async function initRecovery(failed){
+  const notice=failed?$('rescueError'):$('backupStatus');
+  const folder=()=>window.audioAPI.openDataFolder().catch(e=>{notice.textContent=e.message;});
+  if(failed){
+    $('appShell').hidden=true;$('rescue').hidden=false;
+    notice.textContent=failed.message;
+    $('rescueZip').addEventListener('click',()=>recoverLibrary());
+    $('rescueFolder').addEventListener('click',folder);
+    $('rescueRetry').addEventListener('click',()=>location.reload());
+    $('rescueSnapshots').append($('previousSnapshot').parentElement,$('restoreSnapshot'));
+  }else{
+    $('restoreBackup').addEventListener('click',()=>recoverLibrary());
+    $('dataFolder').addEventListener('click',folder);
+    $('retrySave').addEventListener('click',()=>persistNow());
+  }
+  $('restoreSnapshot').disabled=true;
+  const select=$('previousSnapshot');
+  try{
+    const files=await window.audioAPI.listSnapshots();
+    select.replaceChildren();
+    for(const name of files){
+      const o=document.createElement('option');o.value=name;
+      const iso=name.slice(7,31).replace(/T(\d\d)-(\d\d)-(\d\d)-/,'T$1:$2:$3.');
+      o.textContent=new Date(iso).toLocaleString('vi-VN');
+      select.append(o);
+    }
+    select.disabled=$('restoreSnapshot').disabled=!files.length;
+    if(!files.length){
+      const none=document.createElement('option');none.textContent='Chưa có bản trước khôi phục';select.append(none);
+    }
+    $('restoreSnapshot').addEventListener('click',()=>recoverLibrary(select.value));
+  }catch(e){notice.textContent='Không liệt kê được bản trước khôi phục. '+e.message;}
+}
 
 function showView(view) {
   if (!viewTitles[view]) return;
   if (view!=='settings') stopPreview();
-  if (view==='listen' && activeStory() && state.needsReadingRefresh) renderReadingContent(activeStory(),state.selectedChapterIndex);
+  if(view==='listen' && activeStory() && state.needsReadingRefresh)renderReadingContent(activeStory(),state.selectedChapterIndex);
   if (view==='settings') refreshOffline();
   if (view==='library') renderLibrary();
   state.activeView = view;
@@ -155,6 +254,7 @@ function applyTheme() {
   $('themeToggle').textContent = state.settings.theme === 'dark' ? '☼ Giao diện' : '☾ Giao diện';
 }
 
+const storyCards=new WeakMap();
 const storyWordCounts = new WeakMap();
 const storyChapterCounts = new WeakMap();
 function storyWordCount(story) {
@@ -199,6 +299,7 @@ function renderLibrary() {
     listen.addEventListener('click', () => openStory(item.id, true));
     const remove = document.createElement('button'); remove.className = 'delete-btn'; remove.textContent = 'Xóa';
     remove.addEventListener('click', () => deleteStory(item.id));
+    storyCards.set(item,{fill,listen});
     actions.append(listen, remove);
     card.append(icon, title, meta, progress, actions);
     card.addEventListener('dblclick', () => openStory(item.id, true));
@@ -282,20 +383,7 @@ function continueAfterChunk(callback) {
   }, 2000);
 }
 
-function findChapters(text) {
-  const chapters = [];
-
-  const pattern = /^\s*(?:#{1,6}\s*)?((chương|chapter|hồi|phần|quyển|tập)\s+[^\n]{1,100})\s*$/iu;
-  for (const line of String(text || '').matchAll(/[^\n]+/g)) {
-    const match = line[0].match(pattern);
-    if (match) chapters.push({ title: match[1].trim(), start: line.index });
-  }
-  if (chapters.length) {
-    if (chapters[0].start > 0) chapters.unshift({ title: 'Phần mở đầu', start: 0 });
-    return chapters;
-  }
-  return [{ title: 'Toàn bộ truyện', start: 0 }];
-}
+function findChapters(text){return PlayerUtils.headings(text);}
 
 function renderReadingContent(story, chapterIndex = state.selectedChapterIndex) {
   const container = $('readingContent');
@@ -353,7 +441,7 @@ function renderChapterBrowser() {
       || String(index + 1).includes(query.replace(/^chương\s*/i, ''));
     if (!matches) return;
     const end = state.chapters[index + 1]?.start ?? story.content.length;
-    const chapterLength = Math.max(0, end - chapter.start);
+    const unfinished=(story.progress||0)>chapter.start && story.progress<end;
     const row = document.createElement('div');
     row.className = `chapter-browser-item${index === currentIndex ? ' active' : ''}`;
     const select = document.createElement('button');
@@ -361,8 +449,8 @@ function renderChapterBrowser() {
     select.className = 'chapter-open-btn';
     const number = document.createElement('span'); number.className = 'chapter-number'; number.textContent = String(index + 1).padStart(2, '0');
     const info = document.createElement('span'); info.className = 'chapter-item-info';
-    const name = document.createElement('strong'); name.textContent = chapter.title;
-    const meta = document.createElement('small'); meta.textContent = `${wordCount(story.content.slice(chapter.start, end)).toLocaleString('vi-VN')} từ${index === currentIndex && (story.progress || 0) > chapter.start ? ' · Đang nghe dở' : ''}`;
+    const name = document.createElement('strong'); name.textContent = [chapter.volume,chapter.title].filter(Boolean).join(' · ');
+    const meta = document.createElement('small'); meta.textContent = `${wordCount(story.content.slice(chapter.start, end)).toLocaleString('vi-VN')} từ${unfinished ? ' · Đang nghe dở' : ''}`;
     info.append(name, meta); select.append(number, info);
     select.addEventListener('click', () => openSelectedChapter(index));
     const add = document.createElement('button'); add.type = 'button'; add.className = 'queue-add-btn'; add.textContent = '＋'; add.title = 'Thêm chương vào hàng đợi';
@@ -388,7 +476,7 @@ function renderPlayQueue() {
     const row = document.createElement('div'); row.className = 'queue-item';
     const label = document.createElement('div'); label.className = 'queue-item-label';
     const title = document.createElement('strong'); title.textContent = item.chapterTitle;
-    const sub = document.createElement('small'); sub.textContent = story.title;
+    const sub = document.createElement('small'); sub.textContent = [story.title,item.volume].filter(Boolean).join(' · ');
     label.append(title, sub);
     const actions = document.createElement('div'); actions.className = 'queue-item-actions';
     const up = document.createElement('button'); up.type = 'button'; up.textContent = '↑'; up.title = 'Chuyển lên'; up.disabled = index === 0;
@@ -413,7 +501,7 @@ function addChapterToQueue(storyId, chapterIndex) {
   const chapters = findChapters(story.content);
   const chapter = chapters[chapterIndex];
   if (!chapter) return;
-  const item = { storyId, chapterStart: chapter.start, chapterTitle: chapter.title };
+  const item = {storyId,chapterStart:chapter.start,chapterTitle:chapter.title,chapterId:chapter.id,volume:chapter.volume||''};
   if (state.playQueue.some(existing => PlayerUtils.queueKey(existing) === PlayerUtils.queueKey(item))) {
     toast('Chương này đã có trong hàng đợi.'); return;
   }
@@ -442,6 +530,7 @@ function clearPlayQueue() {
 function continueFromSavedPosition() {
   const story = activeStory();
   if (!story || !(Number(story.progress) > 0)) { toast('Truyện chưa có tiến độ nghe để tiếp tục.'); return; }
+  stopSpeech(false);state.browsing=false;
   state.position = Math.max(0, Math.min(Number(story.progress) || 0, story.content.length));
   state.chapters = findChapters(story.content);
   state.selectedChapterIndex = PlayerUtils.chapterIndexAt(state.chapters, state.position);
@@ -460,7 +549,7 @@ function openSelectedChapter(index) {
   state.selectedChapterIndex = index;
   state.position = range.start;
   state.chunks = [];
-  story.progress = state.position;
+  state.browsing=true;
   $('nowTitle').textContent = story.title;
   $('nowMeta').textContent = `${range.title} · ${wordCount(story.content.slice(range.start, range.end)).toLocaleString('vi-VN')} từ`;
   $('miniTitle').textContent = story.title;
@@ -502,6 +591,29 @@ function clearSleepTimer() {
   if ($('sleepTimerStatus')) $('sleepTimerStatus').textContent = 'Chưa đặt hẹn giờ.';
 }
 
+function endOfStory(){
+  const story=activeStory();
+  state.utterance=null;state.cloudActive=state.cloudPending=false;state.cloudSegment=null;
+  offlineStatus('');
+  if(story){state.position=story.content.length;updateProgress();}
+  if(state.sleepTimerEndChapter){
+    clearSleepTimer();$('sleepTimerStatus').textContent='Hẹn giờ đã kết thúc.';
+    setPlaying(false);toast('Đã dừng theo hẹn giờ hết chương.');return;
+  }
+  function next(){return state.settings.autoNextChapter!==false && PlayerUtils.nextPart(story,state.library);}
+  if(!state.playQueue.length && !next()){setPlaying(false);toast('Đã đọc hết truyện.');return;}
+  clearChapterTimer();
+  state.awaitingQueue=true;
+  state.chapterTimer=setTimeout(()=>{
+    state.chapterTimer=null;state.awaitingQueue=false;
+    if(!state.isPlaying || activeStory()!==story)return;
+    if(state.playQueue.length && startNextQueuedChapter())return;
+    const part=next();
+    if(part){openStory(part.id);openSelectedChapter(0);speakFrom(0);}
+    else setPlaying(false);
+  },1500);
+}
+
 function startNextQueuedChapter() {
   clearChapterTimer();
   state.awaitingQueue = false;
@@ -509,12 +621,14 @@ function startNextQueuedChapter() {
     const item = state.playQueue.shift();
     const story = state.library.find(entry => entry.id === item.storyId);
     if (!story) continue;
-    state.activeId = story.id;
-    state.chapters = findChapters(story.content);
-    let index = state.chapters.findIndex(chapter => chapter.start===item.chapterStart && chapter.title===item.chapterTitle);
-    if (index<0) index = state.chapters.findIndex(chapter => chapter.title === item.chapterTitle);
-    if (index < 0) index = state.chapters.findIndex(chapter => chapter.start === item.chapterStart);
-    if (index < 0) index = PlayerUtils.chapterIndexAt(state.chapters, Math.min(item.chapterStart, story.content.length));
+    const candidates=findChapters(story.content);
+    let index=candidates.findIndex(c=>c.id===item.chapterId);
+    if(index<0)index=candidates.findIndex(c=>c.start===item.chapterStart && c.title===item.chapterTitle);
+    if(index<0 && candidates.filter(c=>c.title===item.chapterTitle).length===1)
+      index=candidates.findIndex(c=>c.title===item.chapterTitle);
+    if(index<0)continue;
+    state.activeId=story.id;state.chapters=candidates;state.browsing=false;
+    $('chapterSearchInput').value='';
     state.selectedChapterIndex = index;
     state.position = state.chapters[index]?.start || 0;
     state.chunks = [];
@@ -533,12 +647,6 @@ function startNextQueuedChapter() {
   return false;
 }
 
-function pushEditHistory(story, action) {
-  if (!Array.isArray(story.editHistory)) story.editHistory = [];
-  story.editHistory.push({ content: story.content, progress: Number(story.progress) || 0, action, at: new Date().toISOString() });
-  if (story.editHistory.length > 30) story.editHistory.splice(0, story.editHistory.length - 30);
-  $('undoEdit').disabled = false;
-}
 
 function currentChapterBounds() {
   const story = activeStory();
@@ -556,7 +664,7 @@ function openTextEditor(mode, target = null) {
   const story = activeStory();
   if (!story) { toast('Hãy mở một truyện trước.'); return; }
   stopSpeech(true);
-  state.editingId=story.id;
+  state.editingId=story.id;state.editingContent=story.content;$('editorError').textContent='';
   state.editorTarget = mode === 'paragraph' ? target : null;
   $('textEditorPane').hidden = mode === 'replace';
   $('replaceEditorPane').hidden = mode !== 'replace';
@@ -580,61 +688,88 @@ function openTextEditor(mode, target = null) {
   if (!dialog.open) dialog.showModal();
 }
 
-function closeTextEditor() {
-  const dialog = $('editorDialog');
-  if (dialog.open) dialog.close();
-  state.editorTarget = null;
+function closeTextEditor(){
+  const dialog=$('editorDialog');
+  if(dialog.open)dialog.close();
+  state.editorTarget=null;state.editingId=null;state.editingContent=null;
+  $('editorText').value='';$('editorError').textContent='';
 }
-
-function applyContentChange(newContent, reason, preferredPosition = state.position) {
-  const story = activeStory();
-  if (!story) return;
-  const wasPlaying = state.isPlaying;
-  stopSpeech(false);
-  story.content = String(newContent);
-  state.position = Math.max(0, Math.min(preferredPosition, story.content.length));
-  story.progress = state.position;
-  state.chapters = findChapters(story.content);
-  state.selectedChapterIndex = PlayerUtils.chapterIndexAt(state.chapters, state.position);
-  state.chunks = [];
-  $('nowMeta').textContent = `${storyWordCount(story).toLocaleString('vi-VN')} từ · Đã lưu trên thiết bị`;
-  renderReadingContent(story, state.selectedChapterIndex);
-  renderChapterBrowser();
-  $('undoEdit').disabled = !Array.isArray(story.editHistory) || !story.editHistory.length;
-  renderChapters();
-  updateProgress();
-  renderLibrary();
-  updateReplacementPreview();
-  persistNow();
-  toast(reason);
-  if (wasPlaying) speakFrom(state.position);
+function editorCurrent(){
+  const story=activeStory();
+  if(story && story.id===state.editingId && story.content===state.editingContent)return story;
+  $('editorError').textContent='Truyện đã thay đổi. Hãy mở lại phần chỉnh sửa.';
+  return null;
 }
-
-function saveTextEditor() {
-  const story = activeStory();
-  if (!story || story.id!==state.editingId) {toast('Truyện đã thay đổi. Hãy mở lại phần chỉnh sửa.');return;}
-  if (!story) return;
-  const newText = $('editorText').value;
-  if (!newText.trim()) { toast('Nội dung truyện không được để trống.'); return; }
-  if (newText.length > 15 * 1024 * 1024) { toast('Nội dung quá lớn (giới hạn 15 MB).'); return; }
-  const oldContent = story.content;
-  const target = state.editorTarget;
-  let nextContent;
-  let nextPosition = state.position;
-  if (target) {
-    nextContent = oldContent.slice(0, target.start) + newText + oldContent.slice(target.start + target.length);
-    const delta = newText.length - target.length;
-    if (state.position > target.start + target.length) nextPosition += delta;
-    else if (state.position >= target.start) nextPosition = target.start + Math.min(newText.length, state.position - target.start);
-  } else {
-    nextContent = newText;
-    if (oldContent.length > 0) nextPosition = Math.round((state.position / oldContent.length) * newText.length);
+async function applyContentChange(story,content,action,{positions,undo=false}={}){
+  if(!story || !content.trim() || content.length>15*1024*1024){
+    const msg='Nội dung trống hoặc vượt giới hạn 15 triệu ký tự.';
+    if($('editorDialog').open)$('editorError').textContent=msg;else toast(msg);
+    return false;
   }
-  if (nextContent === oldContent) { closeTextEditor(); toast('Nội dung không thay đổi.'); return; }
-  pushEditHistory(story, target ? 'Sửa một đoạn văn' : 'Sửa toàn bộ truyện');
-  closeTextEditor();
-  applyContentChange(nextContent, 'Đã lưu nội dung chỉnh sửa.', nextPosition);
+  const active=state.activeId===story.id,wasPlaying=state.isPlaying;
+  const oldPos=state.position;
+  const map=PlayerUtils.mapStory(story.content,content);
+  const history=(story.editHistory||[]).slice();
+  let progress=positions?.[0]??(story.progress?map.remap(story.progress):0);
+  let view=positions?.[1]??(active?map.remap(oldPos):progress);
+  if(undo){
+    const previous=history.pop();
+    progress=Math.min(content.length,Number(previous.progress)||0);view=progress;
+  }else{
+    history.push({content:story.content,progress:story.progress||0,action,at:new Date().toISOString()});
+    // Keep space for other stories. Only trim this story's oldest undo entries.
+    const otherChars=state.library.reduce((n,s)=>n+(s===story?0:s.content.length+(s.editHistory||[]).reduce((a,h)=>a+h.content.length,0)),0);
+    let budget=Math.min(16*1024*1024,76*1024*1024-otherChars-content.length);
+    for(let i=history.length-1;i>=0;i--){
+      budget-=history[i].content.length;
+      if(budget<0 || history.length-i>30){history.splice(0,i+1);break;}
+    }
+  }
+  const candidate={...story,content,progress,editHistory:history,updatedAt:new Date().toISOString()};
+  const library=state.library.map(item=>item===story?candidate:item);
+  const queue=state.playQueue.map(item=>item.storyId===story.id?map.queueEntry(item):item).filter(Boolean);
+  const dropped=state.playQueue.length-queue.length;
+  if(dropped && !confirm('Có '+dropped+' chương trong hàng đợi không còn khớp. Bỏ các mục này và lưu?'))return false;
+  stopSpeech(false);
+  if(!await commitChange(library,queue))return false;
+  if($('editorDialog').open)closeTextEditor();
+  if(active){
+    state.position=Math.min(view,content.length);
+    state.browsing=state.position!==progress;
+    state.chapters=findChapters(content);
+    state.selectedChapterIndex=PlayerUtils.chapterIndexAt(state.chapters,state.position);
+    $('nowMeta').textContent=storyWordCount(candidate).toLocaleString('vi-VN')+' từ · Đã lưu trên thiết bị';
+    $('undoEdit').disabled=!history.length;
+    renderChapters();renderReadingContent(candidate);updateProgress(false);
+    renderChapterBrowser();updateReplacementPreview();
+  }
+  renderPlayQueue();renderLibrary();
+  if(wasPlaying)speakFrom(state.position);
+  toast((undo?'Đã hoàn tác · ':'Đã lưu · ')+action);
+  return true;
 }
+async function saveTextEditor(){
+  const story=editorCurrent();
+  if(!story)return;
+  const value=$('editorText').value;
+  if(!value.trim()){$('editorError').textContent='Không thể lưu nội dung trống.';return;}
+  const part=state.editorTarget;
+  const next=part?story.content.slice(0,part.start)+value+story.content.slice(part.start+part.length):value;
+  if(next===story.content){closeTextEditor();return;}
+  return applyContentChange(story,next,part?'Sửa một đoạn văn':'Sửa toàn bộ truyện');
+}
+async function clearHistory(){
+  const story=activeStory();
+  if(!story?.editHistory?.length){toast('Truyện đang mở chưa có lịch sử sửa.');return;}
+  if(!confirm('Xóa '+story.editHistory.length+' bản sửa cũ của “'+story.title+'”? Nội dung hiện tại và mốc nghe được giữ nguyên.'))return;
+  const playing=state.isPlaying;
+  stopSpeech(false);
+  if(await commitChange(state.library.map(s=>s===story?{...s,editHistory:[]}:s))){
+    $('undoEdit').disabled=true;toast('Đã dọn lịch sử chỉnh sửa.');
+  }
+  if(playing)speakFrom(state.position);
+}
+
 
 function countOccurrences(text, search) {
   if (!search) return 0;
@@ -651,35 +786,20 @@ function updateReplacePreview() {
   $('replacePreview').textContent = `Tìm thấy ${count.toLocaleString('vi-VN')} vị trí trong ${bounds.title}.`;
 }
 
-function applyFindReplace() {
-  const story = activeStory();
-  if (!story || story.id!==state.editingId) {toast('Truyện đã thay đổi. Hãy mở lại phần chỉnh sửa.');return;}
-  const search = $('replaceFind').value;
-  const replacement = $('replaceWith').value;
-  if (!story || !search) { toast('Nhập từ hoặc cụm từ cần tìm.'); return; }
-  const bounds = $('editorScope').value === 'chapter' ? currentChapterBounds() : { start: 0, end: story.content.length };
-  const targetText = story.content.slice(bounds.start, bounds.end);
-  const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = new RegExp(escaped, 'gi');
-  const count = (targetText.match(pattern) || []).length;
-  if (!count) { toast('Không tìm thấy nội dung cần thay.'); return; }
-  const changed = targetText.replace(pattern, () => replacement);
-  const nextContent = story.content.slice(0, bounds.start) + changed + story.content.slice(bounds.end);
-  pushEditHistory(story, `Thay ${count} vị trí: “${search}”`);
-  const position = state.position <= bounds.start ? state.position : Math.min(state.position, nextContent.length);
-  closeTextEditor();
-  applyContentChange(nextContent, `Đã thay ${count.toLocaleString('vi-VN')} vị trí.`, position);
+function applyFindReplace(){
+  const story=editorCurrent();
+  if(!story)return;
+  const bounds=$('editorScope').value==='chapter'?currentChapterBounds():{start:0,end:story.content.length};
+  try{
+    const r=PlayerUtils.replaceText(story.content,$('replaceFind').value,$('replaceWith').value,bounds.start,bounds.end,[story.progress||0,state.position]);
+    if(!r.count||r.content===story.content){$('editorError').textContent='Không có vị trí nào cần thay.';return;}
+    return applyContentChange(story,r.content,'Thay '+r.count+' vị trí',{positions:r.positions});
+  }catch(e){$('editorError').textContent=e.message;}
 }
-
-function undoStoryEdit() {
-  const story = activeStory();
-  if (!story || !Array.isArray(story.editHistory) || !story.editHistory.length) { toast('Không có chỉnh sửa để hoàn tác.'); return; }
-  const snapshot = story.editHistory.pop();
-  story.content = snapshot.content;
-  state.position = Math.min(Number(snapshot.progress) || 0, story.content.length);
-  state.chapters = findChapters(story.content);
-  $('undoEdit').disabled = !story.editHistory.length;
-  applyContentChange(story.content, `Đã hoàn tác: ${snapshot.action}.`, state.position);
+function undoStoryEdit(){
+  const story=activeStory(),previous=story?.editHistory?.at(-1);
+  if(!previous){toast('Không có chỉnh sửa để hoàn tác.');return;}
+  return applyContentChange(story,previous.content,previous.action,{undo:true});
 }
 
 function applyReplacementRules(content) {
@@ -723,11 +843,15 @@ function applyRulesToCurrentStory() {
   const count = countRuleMatches(story.content);
   if (!count) { toast('Không có quy tắc nào khớp với truyện hiện tại.'); return; }
   if (!confirm(`Áp dụng tất cả quy tắc đã lưu cho toàn bộ truyện?\nSố vị trí dự kiến: ${count.toLocaleString('vi-VN')}.`)) return;
-  const nextContent = applyReplacementRules(story.content);
-  if (nextContent === story.content) { toast('Nội dung không thay đổi.'); return; }
-  pushEditHistory(story, `Áp dụng từ điển thay thế (${count} vị trí)`);
-  applyContentChange(nextContent, `Đã áp dụng ${count.toLocaleString('vi-VN')} vị trí thay thế.`, state.position);
-  updateReplacementPreview();
+  try{
+    let content=story.content,positions=[story.progress||0,state.position];
+    for(const rule of state.settings.replacementRules){
+      if(rule.enabled===false||!rule.from)continue;
+      const r=PlayerUtils.replaceText(content,rule.from,String(rule.to??''),0,content.length,positions);
+      content=r.content;positions=r.positions;
+    }
+    if(content!==story.content)return applyContentChange(story,content,'Áp dụng từ điển thay thế',{positions});
+  }catch(e){toast(e.message);}
 }
 
 function renderReplacementRules() {
@@ -786,18 +910,31 @@ function updateActiveParagraph() {
   }
 }
 
-function updateProgress() {
+function updateProgress(commit=true) {
   const story = activeStory();
   if (!story) return;
   const total = story.content.length || 1;
   state.position = Math.max(0, Math.min(state.position, total));
-  story.progress = state.position;
+  if(commit && !state.browsing && story.progress!==state.position){
+    story.progress=state.position;
+    if(state.activeView==='library'){
+      const card=storyCards.get(story);
+      const percent=Math.round(state.position/total*100);
+      if(card){
+        card.fill.style.width=percent+'%';
+        card.listen.textContent=percent?'Mở chương · '+percent+'% đã nghe':'Mở danh sách chương';
+      }
+      $('statProgress').textContent=state.library.filter(s=>s.progress>0).length;
+    }
+    scheduleProgressSave();
+  }
   $('progressSlider').value = String(Math.round(state.position / total * 1000));
   $('progressPercent').textContent = `${Math.round(state.position / total * 100)}%`;
   $('progressChars').textContent = `${state.position.toLocaleString('vi-VN')} / ${story.content.length.toLocaleString('vi-VN')} ký tự`;
   const chapterIndex = PlayerUtils.chapterIndexAt(state.chapters, state.position);
   if (chapterIndex !== state.selectedChapterIndex && state.activeId) {
     state.selectedChapterIndex = chapterIndex;
+    $('nowMeta').textContent=state.chapters[chapterIndex]?.title||'';
     if (state.activeView === 'listen') renderReadingContent(story, chapterIndex);
     else state.needsReadingRefresh=true;
     renderChapters();
@@ -806,7 +943,6 @@ function updateProgress() {
   const chapterTitle = state.chapters[chapterIndex]?.title || '';
   $('miniSub').textContent = `${Math.round(state.position / total * 100)}% · ${chapterTitle} · ${state.isPlaying ? 'Đang phát' : 'Tạm dừng'}`;
   updateActiveParagraph();
-  scheduleProgressSave();
 }
 
 function renderChapters() {
@@ -815,7 +951,7 @@ function renderChapters() {
   state.chapters.forEach((chapter, index) => {
     const option = document.createElement('option');
     option.value = String(index);
-    option.textContent = chapter.title;
+    option.textContent = [chapter.volume,chapter.title].filter(Boolean).join(' · ');
     select.append(option);
   });
   const selected = PlayerUtils.chapterIndexAt(state.chapters, state.position);
@@ -827,7 +963,8 @@ function openStory(id, autoNavigate = false) {
   const story = state.library.find(item => item.id === id);
   if (!story) return;
   stopSpeech(false);
-  state.activeId = id;
+  state.activeId = id;state.browsing=false;
+  $('chapterSearchInput').value='';
   state.position = Math.max(0, Math.min(story.progress || 0, story.content.length));
   state.chapters = findChapters(story.content);
   state.selectedChapterIndex = PlayerUtils.chapterIndexAt(state.chapters, state.position);
@@ -848,25 +985,34 @@ function openStory(id, autoNavigate = false) {
   if (autoNavigate) showView('chapters');
 }
 
-function deleteStory(id) {
+function resetDisplay(){
+  $('nowMeta').textContent=$('miniSub').textContent='';
+  $('chapterSelect').replaceChildren();$('progressSlider').value='0';
+  $('progressPercent').textContent='0%';$('progressChars').textContent='0 / 0 ký tự';
+  $('continueSavedPosition').disabled=$('undoEdit').disabled=true;
+  state.browsing=false;state.needsReadingRefresh=false;
+  updateReplacementPreview();
+}
+async function deleteStory(id) {
   const story = state.library.find(item => item.id === id);
   if (!story || !confirm(`Xóa truyện “${story.title}” khỏi thư viện?`)) return;
+  const resume=state.isPlaying && state.activeId!==id;
+  stopSpeech(false);
+  if(!await commitChange(state.library.filter(s=>s.id!==id),state.playQueue.filter(q=>q.storyId!==id)))return;
   if (state.activeId === id) {
-    stopSpeech(false);
-    state.activeId = null;
+    clearSleepTimer();state.activeId = null;
     state.position = 0;
     state.chapters = [];
     state.selectedChapterIndex = 0;
+    resetDisplay();
     $('nowTitle').textContent = 'Chưa chọn truyện';
     $('readingTitle').textContent = 'Chưa chọn truyện';
     $('miniTitle').textContent = 'Chưa phát truyện';
     paragraphList=[]; highlighted=null;
     $('readingContent').innerHTML = '<div class="reading-placeholder"><span>♫</span><p>Nội dung truyện sẽ hiển thị tại đây.</p></div>';
   }
-  state.library = state.library.filter(item => item.id !== id);
-  state.playQueue = state.playQueue.filter(item => item.storyId !== id);
-  savePlayQueue();
-  persistNow(); renderLibrary(); renderChapterBrowser(); renderPlayQueue(); toast('Đã xóa truyện.');
+  renderLibrary();renderChapterBrowser();renderPlayQueue();toast('Đã xóa truyện.');
+  if(resume)speakFrom(state.position);
 }
 
 function selectedVoice() {
@@ -972,7 +1118,13 @@ function setEngine(engine) {
 
 function setPlaying(playing) {
   state.isPlaying = playing;
-  if (playing && state.activeId) state.settings.lastPlayedId=state.activeId;
+  if(playing && activeStory()){
+    state.browsing=false;
+    state.settings.lastPlayedId=state.activeId;
+    activeStory().lastPlayedAt=Date.now();
+    activeStory().progress=state.position;
+    scheduleProgressSave();
+  }
   $('playPause').textContent = playing ? 'Ⅱ' : '▶';
   $('miniPlay').textContent = playing ? 'Ⅱ' : '▶';
   $('playPause').title = playing ? 'Tạm dừng' : 'Phát';
@@ -1059,22 +1211,7 @@ async function speakOfflineChunk(session,attempt=0) {
       continueAfterChunk(()=>speakOfflineChunk(session));
       return;
     }
-    offlineStatus('');
-    state.cloudActive=false;
-    if(state.sleepTimerEndChapter){
-      clearSleepTimer();
-      $('sleepTimerStatus').textContent='Hẹn giờ đã kết thúc.';
-      setPlaying(false);
-    } else if(state.playQueue.length){
-      state.awaitingQueue=true;
-      state.chapterTimer=setTimeout(()=>{
-        state.chapterTimer=null;state.awaitingQueue=false;
-        if(session===state.cloudSession && state.isPlaying && !startNextQueuedChapter())setPlaying(false);
-      },1500);
-    } else {
-      setPlaying(false);
-      toast('Đã đọc hết truyện.');
-    }
+    endOfStory();
   }
   function failed(error){
     if(!valid())return;
@@ -1155,13 +1292,7 @@ async function speakCloudCurrentChunk(session) {
       state.chunkIndex++;
       updateProgress();
       if (state.chunkIndex < state.chunks.length) continueAfterChunk(() => speakCloudCurrentChunk(session));
-      else if (state.sleepTimerEndChapter) {
-        clearSleepTimer(); $('sleepTimerStatus').textContent = 'Hẹn giờ đã kết thúc.'; state.cloudActive = false; setPlaying(false); updateProgress(); toast('Đã dừng theo hẹn giờ hết chương.');
-      } else if (state.playQueue.length) {
-        state.awaitingQueue = true;
-        state.cloudActive = false;
-        state.chapterTimer = setTimeout(() => { state.chapterTimer = null; state.awaitingQueue = false; if (state.isPlaying && !startNextQueuedChapter()) { setPlaying(false); toast('Đã đọc hết truyện.'); } }, 1500);
-      } else { state.cloudActive = false; setPlaying(false); toast('Đã đọc hết truyện.'); }
+      else endOfStory();
     };
     audio.onerror = () => {
       if (session !== state.cloudSession) return;
@@ -1207,13 +1338,7 @@ function speakCurrentChunk() {
     state.chunkIndex++;
     updateProgress();
     if (state.chunkIndex < state.chunks.length) continueAfterChunk(() => speakCurrentChunk());
-    else if (state.sleepTimerEndChapter) {
-      clearSleepTimer(); $('sleepTimerStatus').textContent = 'Hẹn giờ đã kết thúc.'; setPlaying(false); updateProgress(); toast('Đã dừng theo hẹn giờ hết chương.');
-    } else if (state.playQueue.length) {
-      clearChapterTimer();
-      state.awaitingQueue = true;
-      state.chapterTimer = setTimeout(() => { state.chapterTimer = null; state.awaitingQueue = false; if (state.isPlaying && !startNextQueuedChapter()) { setPlaying(false); toast('Đã đọc hết truyện.'); } }, 1500);
-    } else { setPlaying(false); toast('Đã đọc hết truyện.'); }
+    else endOfStory();
   };
   utterance.onerror = event => {
     if (state.utterance !== utterance) return;
@@ -1257,10 +1382,13 @@ function togglePlayback() {
     } else synth.pause();
     if (isOfflineAI()) offlineStatus('AI Việt · Tạm dừng');
     setPlaying(false); updateProgress();
-  } else if (state.awaitingQueue && state.playQueue.length) {
-    state.awaitingQueue = false;
-    clearChapterTimer();
-    startNextQueuedChapter();
+  } else if(state.awaitingQueue){
+    state.awaitingQueue=false;clearChapterTimer();
+    if(state.playQueue.length && startNextQueuedChapter())return;
+    const part=state.position>=activeStory().content.length && state.settings.autoNextChapter!==false && PlayerUtils.nextPart(activeStory(),state.library);
+    if(part){openStory(part.id);openSelectedChapter(0);speakFrom(0);}
+    else if(state.position<activeStory().content.length)speakFrom(state.position);
+    else setPlaying(false);
   } else if (state.settings.engine !== 'windows' && state.cloudActive && state.cloudAudio.src) {
     const session=state.cloudSession;
     state.cloudAudio.play().then(() => {
@@ -1343,6 +1471,9 @@ function refreshFileImportOptions() {
   const isFilePane = currentSource() === 'file';
   options.hidden = !state.pendingFile || !isFilePane;
   $('saveStory').disabled = false;
+  if(isFilePane && state.pendingFile?.error){
+    $('saveStory').disabled=true;$('appendImportPreview').textContent=state.pendingFile.error;return;
+  }
   const appendMode = $('fileImportMode').value === 'append';
   $('storyTitleGroup').hidden = appendMode && isFilePane;
   $('appendTargetWrap').hidden = !appendMode;
@@ -1384,7 +1515,9 @@ function refreshFileImportOptions() {
       `Sẽ thay thế: ${plan.replacedCount}`,
       `Bỏ qua do trùng: ${plan.duplicateCount}`
     ];
-    if (plan.sortedByChapterNumber) lines.push('Các chương được sắp xếp theo số chương.');
+    if(plan.sortedByChapterNumber)lines.push('Sắp theo số chương trong từng quyển.');
+    lines.push(...plan.changes);
+    if(plan.addedCount+plan.replacedCount>plan.changes.length)lines.push('… và các chương khác.');
     plan.warnings.forEach(warning => lines.push(`Lưu ý: ${warning}`));
     $('appendImportPreview').textContent = lines.join('\n');
     $('saveStory').disabled = plan.addedCount + plan.replacedCount === 0;
@@ -1394,7 +1527,7 @@ function refreshFileImportOptions() {
   }
 }
 
-function appendFileToExistingStory() {
+async function appendFileToExistingStory() {
   if (!state.pendingFile) { toast('Hãy chọn file TXT trước.'); return false; }
   const target = state.library.find(story => story.id === $('appendTargetStory').value);
   if (!target) { toast('Hãy chọn truyện cần bổ sung.'); return false; }
@@ -1418,31 +1551,8 @@ function appendFileToExistingStory() {
   const summary = `Bổ sung vào “${target.title}”\n\nThêm mới: ${plan.addedCount}\nThay thế: ${plan.replacedCount}\nBỏ qua do trùng: ${plan.duplicateCount}${plan.warnings.length ? `\n\n${plan.warnings.join('\n')}` : ''}\n\nTiếp tục?`;
   if (!confirm(summary)) return false;
 
-  const oldContent = target.content;
-  const oldProgress = Number(target.progress) || 0;
-  const wasPlayingTarget = state.activeId === target.id && state.isPlaying;
-  if (state.activeId === target.id) stopSpeech(false);
-  if (!Array.isArray(target.editHistory)) target.editHistory = [];
-  target.editHistory.push({ content: oldContent, progress: oldProgress, action: 'Trước khi bổ sung chương', at: new Date().toISOString() });
-  if (target.editHistory.length > 30) target.editHistory.splice(0, target.editHistory.length - 30);
-  target.content = plan.content;
-  target.progress = Math.min(oldProgress, target.content.length);
-  target.updatedAt = new Date().toISOString();
-
-  if (state.activeId === target.id) {
-    state.position = target.progress;
-    state.chapters = findChapters(target.content);
-    state.selectedChapterIndex = PlayerUtils.chapterIndexAt(state.chapters, state.position);
-    state.chunks = [];
-    $('nowMeta').textContent = `${wordCount(target.content).toLocaleString('vi-VN')} từ · Đã lưu trên thiết bị`;
-    renderReadingContent(target);
-    $('undoEdit').disabled = !target.editHistory.length;
-    renderChapters();
-    updateProgress();
-    updateReplacementPreview();
-    if (wasPlayingTarget) speakFrom(state.position);
-  }
-
+  if(!await applyContentChange(target,plan.content,'Bổ sung chương'))return false;
+  state.failedDraft=false;$('addStatus').classList.remove('failed');
   state.pendingFile = null;
   $('fileName').textContent = 'Chưa chọn tệp truyện';
   $('fileImportOptions').hidden = true;
@@ -1452,14 +1562,12 @@ function appendFileToExistingStory() {
   $('saveStory').textContent = 'Lưu vào thư viện';
   $('saveStory').disabled = false;
   $('addStatus').textContent = `Đã bổ sung ${plan.addedCount} chương, thay ${plan.replacedCount} chương vào “${target.title}”.`;
-  persistNow();
-  renderLibrary();
   refreshAppendTargetOptions();
   toast(`Đã cập nhật “${target.title}”: thêm ${plan.addedCount}, thay ${plan.replacedCount}, bỏ qua ${plan.duplicateCount} chương.`);
   return true;
 }
 
-function addStory(title, content, source, sourceUrl) {
+async function addStory(title, content, source, sourceUrl) {
   const clean = applyReplacementRules(String(content || '').trim());
   if (clean.length < 2) { toast('Nội dung truyện đang trống.'); return false; }
   if (clean.length > 15 * 1024 * 1024) { toast('Nội dung quá lớn (giới hạn 15 MB).'); return false; }
@@ -1472,14 +1580,24 @@ function addStory(title, content, source, sourceUrl) {
     createdAt: new Date().toISOString(),
     progress: 0
   };
-  state.library.unshift(item);
-  state.pendingFile = null; clearWebPreview();
-  $('storyTitle').value = ''; $('pastedText').value = ''; $('storyUrl').value = '';
-  $('fileName').textContent = 'Chưa chọn tệp truyện'; $('addStatus').textContent = 'Truyện đã được thêm vào thư viện.';
-  $('fileImportOptions').hidden = true; $('fileImportMode').value = 'new'; $('storyTitleGroup').hidden = false; $('saveStory').textContent = 'Lưu vào thư viện'; $('saveStory').disabled = false;
-  persistNow(); renderLibrary(); openStory(item.id, true);
-  toast('Đã lưu truyện vào máy tính.');
-  return true;
+  return storeNewStories([item]);
+}
+
+async function storeNewStories(items){
+  stopSpeech(false);
+  if(!await commitChange([...items,...state.library])){
+    if(state.activeView!=='add')$('addStatus').textContent='Chưa lưu được. Nhấn Lưu để thử lại.';
+    $('addStatus').classList.add('failed');
+    return false;
+  }
+  state.failedDraft=false;state.pendingFile=null;clearWebPreview();
+  $('storyTitle').value='';$('pastedText').value='';$('storyUrl').value='';
+  $('fileName').textContent='Chưa chọn tệp truyện';$('textSample').textContent='';
+  $('fileImportOptions').hidden=true;$('fileImportMode').value='new';$('storyTitleGroup').hidden=false;
+  $('saveStory').textContent='Lưu vào thư viện';$('saveStory').disabled=false;
+  const message=items.length>1?'Đã lưu '+items.length+' phần truyện.':'Đã lưu truyện vào máy tính.';
+  $('addStatus').textContent=message;$('addStatus').classList.remove('failed');
+  openStory(items[0].id,true);toast(message);return true;
 }
 
 function addStoriesFromTxt(title, content) {
@@ -1512,16 +1630,7 @@ function addStoriesFromTxt(title, content) {
     progress: 0
   }));
 
-  state.library.unshift(...items);
-  state.pendingFile = null; clearWebPreview();
-  $('storyTitle').value = ''; $('pastedText').value = ''; $('storyUrl').value = '';
-  $('fileName').textContent = 'Chưa chọn tệp truyện';
-  $('addStatus').textContent = `Đã tạo ${items.length} truyện từ một file TXT.`;
-  $('fileImportOptions').hidden = true; $('fileImportMode').value = 'new';
-  $('storyTitleGroup').hidden = false; $('saveStory').textContent = 'Lưu vào thư viện'; $('saveStory').disabled = false;
-  persistNow(); renderLibrary(); openStory(items[0].id, true);
-  toast(`Đã chia một file TXT thành ${items.length} truyện riêng.`);
-  return true;
+  return storeNewStories(items);
 }
 
 let webRequestGeneration = 0;
@@ -1569,14 +1678,17 @@ function enterFocusMode() {
 }
 
 async function init() {
+  window.audioAPI.appVersion?.().then(v=>document.querySelectorAll('[data-version]').forEach(el=>el.textContent=v)).catch(()=>{});
   try {
     const saved = await window.audioAPI.loadLibrary();
     if (Array.isArray(saved.library)) state.library = saved.library.filter(item => item && typeof item.content === 'string' && typeof item.title === 'string');
     if (saved.settings && typeof saved.settings === 'object') state.settings = { ...state.settings, ...saved.settings };
     libraryReady = true;
+    if(saved.progressWarning)toast('Không đọc được mốc nghe mới nhất. Đang dùng mốc trong thư viện.');
     if (saved.recovered) alert('Đã phục hồi thư viện từ bản dự phòng. Bản dữ liệu bị lỗi sẽ được giữ riêng khi lưu.');
   } catch (error) {
-    alert('Không tải được thư viện: ' + error.message + '\nỨng dụng không lưu đè dữ liệu. Hãy sao lưu thư mục dữ liệu trước khi sửa lỗi.');
+    libraryReady=false;
+    await initRecovery(error);
     return;
   }
   // Adopt the new voice once on upgrade, then respect later engine choices.
@@ -1587,6 +1699,7 @@ async function init() {
   state.settings.offlineVoice=VietnameseVoices.pick(state.settings.offlineVoice).key;
   state.settings.rate = Math.min(2.5, Math.max(0.6, Number(state.settings.rate) || 1));
   if (!Array.isArray(state.settings.replacementRules)) state.settings.replacementRules = [];
+  state.settings.replacementRules=state.settings.replacementRules.filter(r=>typeof r?.from==='string' && r.from);
   state.playQueue = PlayerUtils.normalizeQueue(state.settings.playQueue, state.library);
   state.settings.playQueue = state.playQueue.map(item => ({ ...item }));
   applyTheme();
@@ -1613,6 +1726,7 @@ async function init() {
   $('themeSelect').addEventListener('change', event => { state.settings.theme = event.target.value; applyTheme(); scheduleSave(); });
   $('autoNextChapter').addEventListener('change', event => { state.settings.autoNextChapter = event.target.checked; scheduleSave(); });
 
+  $('editorDialog').addEventListener('cancel',e=>{if(writing)e.preventDefault();else closeTextEditor();});
   $('editAllStory').addEventListener('click', () => openTextEditor('full'));
   $('openReplace').addEventListener('click', () => openTextEditor('replace'));
   $('undoEdit').addEventListener('click', undoStoryEdit);
@@ -1632,24 +1746,14 @@ async function init() {
       toast('Đã cập nhật quy tắc thay thế.');
     } else {
       state.settings.replacementRules.push({ id: `${Date.now()}-${Math.random().toString(16).slice(2, 7)}`, from, to, enabled: true });
-      toast('Đã lưu quy tắc cho nội dung truyện mới được thêm.');
+      toast('Đã thêm quy tắc cho truyện mới.');
     }
     $('replacementFrom').value = ''; $('replacementTo').value = ''; $('addReplacementRule').textContent = '＋ Thêm quy tắc';
     renderReplacementRules(); scheduleSave();
   });
   $('applyRulesCurrentStory').addEventListener('click', applyRulesToCurrentStory);
-  $('restoreBackup').addEventListener('click', async () => {
-    if (restoring) return;
-    stopSpeech(false);
-    $('restoreBackup').disabled = true;
-    try {
-      await flushLibrary();
-      restoring = true;
-      const result = await window.audioAPI.restoreBackupZip();
-      if (!result.canceled) { location.reload(); return; }
-    } catch (error) { toast(error.message); $('backupStatus').textContent = error.message; }
-    finally { restoring = false; $('restoreBackup').disabled = false; }
-  });
+  await initRecovery(null);
+  $('clearHistory').addEventListener('click',clearHistory);
   $('exportSelected').addEventListener('click', async () => {
     const wantZip = $('exportZipOption').checked;
     const wantTxt = $('exportTxtOption').checked;
@@ -1686,17 +1790,30 @@ async function init() {
   $('clearPlayQueue').addEventListener('click', clearPlayQueue);
   $('continueSavedPosition').addEventListener('click', continueFromSavedPosition);
   $('sleepTimerSelect').addEventListener('change', event => setSleepTimer(event.target.value));
-  $('chooseFile').addEventListener('click', async () => {
-    try {
-      const result = await window.audioAPI.openTextFile();
-      if (!result) return;
-      state.pendingFile = result;
-      $('fileName').textContent = result.name;
-      $('storyTitle').value = result.name;
-      $('addStatus').textContent = `Đã đọc ${result.content.length.toLocaleString('vi-VN')} ký tự từ tệp.`;
-      refreshFileImportOptions();
-    } catch (error) { toast(error.message); }
-  });
+  let fileRequest=0;
+  async function selectFile(again=false){
+    const request=++fileRequest;
+    $('saveStory').disabled=true;
+    try{
+      const result=await window.audioAPI.openTextFile(again?$('fileEncoding').value:'auto',again);
+      if(request!==fileRequest || !result)return;
+      if(!again)$('fileEncoding').value='auto';
+      state.pendingFile=result;
+      $('fileName').textContent=result.name;
+      $('storyTitle').value=again?$('storyTitle').value:result.name;
+      $('textSample').textContent=result.error||result.content.slice(0,900);
+      $('textPreviewLabel').textContent=result.error?'Chọn lại bảng mã để tiếp tục':'Kiểm tra chữ · '+result.encoding.toUpperCase();
+      $('textPreview').open=true;
+      $('addStatus').classList.toggle('failed',!!result.error);
+      $('addStatus').textContent=result.error||'Đã đọc '+result.content.length.toLocaleString('vi-VN')+' ký tự. Kiểm tra dấu tiếng Việt trước khi lưu.';
+    }catch(error){
+      state.pendingFile=null;$('fileName').textContent='Chưa chọn tệp truyện';
+      $('addStatus').textContent=error.message;toast(error.message);
+    }finally{if(request===fileRequest)refreshFileImportOptions();}
+  }
+  $('chooseFile').addEventListener('click',()=>selectFile());
+  $('fileEncoding').addEventListener('change',()=>selectFile(true));
+
   $('fileImportMode').addEventListener('change', refreshFileImportOptions);
   $('appendTargetStory').addEventListener('change', refreshFileImportOptions);
   $('duplicateChapterMode').addEventListener('change', refreshFileImportOptions);
@@ -1750,15 +1867,13 @@ async function init() {
   $('saveStory').addEventListener('click', () => {
     const source = currentSource();
     if (source === 'file' && $('fileImportMode').value === 'append') {
-      appendFileToExistingStory();
-      return;
+      return appendFileToExistingStory();
     }
     let content = '', title = $('storyTitle').value.trim(), origin = source;
     if (source === 'file') {
       if (!state.pendingFile) { toast('Hãy chọn tệp TXT trước.'); return; }
       content = state.pendingFile.content; title ||= state.pendingFile.name; origin = 'file';
-      addStoriesFromTxt(title, content);
-      return;
+      return addStoriesFromTxt(title,content);
     } else if (source === 'paste') {
       content = $('pastedText').value; origin = 'paste';
     } else {
@@ -1766,7 +1881,7 @@ async function init() {
       content = $('webPreview').value; title ||= state.pendingUrl.title; origin = 'url';
       if (!content.trim()) { toast('Chưa có nội dung chương để lưu.'); return; }
     }
-    addStory(title, content, origin, origin === 'url' ? state.pendingUrl?.sourceUrl : undefined);
+    return addStory(title, content, origin, origin === 'url' ? state.pendingUrl?.sourceUrl : undefined);
   });
 
   $('playPause').addEventListener('click', togglePlayback);
@@ -1826,8 +1941,10 @@ async function init() {
   $('testGoogleKey').addEventListener('click', async () => {
     $('testGoogleKey').disabled = true; $('googleKeyStatus').textContent = 'Đang kiểm tra kết nối Google Cloud...';
     try {
-      await window.audioAPI.testTtsKey();
-      $('googleKeyStatus').textContent = 'Kết nối thành công. Google Cloud TTS đã sẵn sàng.';
+      const engine=state.settings.engine==='google-ai'?'google-ai':'google-standard';
+      const voice=state.settings.googleVoice||'';
+      const result=await window.audioAPI.testTtsKey({engine,voice:engine==='google-ai'||voice.includes('Standard')?voice:undefined});
+      $('googleKeyStatus').textContent='Đã kết nối Google Cloud và thử '+result.voice+'.';
       toast('Kết nối Google Cloud thành công.');
     } catch (error) { $('googleKeyStatus').textContent = error.message; toast(error.message); }
     finally { $('testGoogleKey').disabled = false; }
@@ -1844,8 +1961,10 @@ async function init() {
     if (!state.library.length) { toast('Thư viện hiện đang trống.'); return; }
     if (!confirm('Xóa toàn bộ truyện và tiến độ đã lưu trên máy này? Thao tác này không thể hoàn tác.')) return;
     stopSpeech(false); clearChapterTimer(); clearSleepTimer(); state.awaitingQueue = false;
-    state.library = []; state.activeId = null; state.position = 0; state.chapters = []; state.selectedChapterIndex = 0; state.playQueue = []; state.settings.playQueue = [];
-    await persistNow(); renderLibrary(); renderChapterBrowser(); renderPlayQueue();
+    if(!await commitChange([],[]))return;
+    state.activeId = null; state.position = 0; state.chapters = []; state.selectedChapterIndex = 0; state.playQueue = []; state.settings.playQueue = [];
+    renderLibrary(); renderChapterBrowser(); renderPlayQueue();
+    resetDisplay();
     $('nowTitle').textContent = 'Chưa chọn truyện'; $('readingTitle').textContent = 'Chưa chọn truyện'; $('miniTitle').textContent = 'Chưa phát truyện';
     paragraphList=[]; highlighted=null;
     $('readingContent').innerHTML = '<div class="reading-placeholder"><span>♫</span><p>Nội dung truyện sẽ hiển thị tại đây.</p></div>';
@@ -1854,6 +1973,7 @@ async function init() {
 
   window.addEventListener('beforeunload', () => { if (synth) synth.cancel(); });
   document.addEventListener('keydown', event => {
+    if(writing || restoring || $('editorDialog').open)return;
     if (event.code === 'Space' && !['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(document.activeElement.tagName)) {
       event.preventDefault(); togglePlayback();
     }
@@ -1861,7 +1981,7 @@ async function init() {
   });
   if (state.library.length) {
     const recent = state.library.find(item => item.id===state.settings.lastPlayedId)
-      || state.library.find(item => item.progress > 0) || state.library[0];
+      || state.library.filter(item=>item.progress>0).sort((a,b)=>(b.lastPlayedAt||0)-(a.lastPlayedAt||0))[0] || state.library[0];
     openStory(recent.id, false);
   }
 }

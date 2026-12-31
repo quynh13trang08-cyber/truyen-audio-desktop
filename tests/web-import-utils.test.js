@@ -67,3 +67,9 @@ test('Sang Tac Viet chapter URL uses generic extraction if a standard chapter re
   assert.equal(result.content,p1);
   assert.match(result.methodLabel,/Sáng Tác Việt/);
 });
+test('Sang Tac Viet content container ignores exact repeated chapter title and noise',()=>{
+  const html='<h1>Chương 10: Đi xa</h1><div id="content-container"><p>Chương 10: Đi xa</p><p>'+p1+'</p><nav>Quay lại</nav><p>'+p2+'</p></div>';
+  const result=extractWebsiteChapter(html,'https://sangtacviet.com/truyen/jjwxc/1/8725299/21/');
+  assert.equal(result.content,p1+'\n\n'+p2);
+  assert.throws(()=>extractWebsiteChapter(html,url));
+});

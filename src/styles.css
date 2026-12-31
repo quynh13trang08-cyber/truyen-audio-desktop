@@ -96,3 +96,15 @@
 #googleOptions[open] summary{margin-bottom:14px}
 #googleOptions:not([open]){display:block}
 @media(max-width:1100px){.main-area{padding-bottom:90px}}
+#rescue{margin:10vh auto;width:min(660px,90vw);line-height:1.6;font-size:14px}
+#rescue[hidden],#appShell[hidden],#saveWarning[hidden],#retrySave[hidden]{display:none}
+#saveWarning{position:fixed;right:20px;top:12px;max-width:550px;display:flex;align-items:center;gap:15px;z-index:30;background:var(--panel);color:var(--danger);border:1px solid var(--danger);border-radius:12px;box-shadow:var(--shadow);padding:12px 15px;font-size:13px}
+#editorError,#rescueError,#addStatus.failed{color:var(--danger);font-size:13px;overflow-wrap:anywhere}
+#editorError:empty{display:none}
+#textPreview{font-size:12px;color:var(--text)}
+#textPreview summary{cursor:pointer}
+#textSample{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;background:var(--panel);padding:14px;font:14px/1.65 "Segoe UI",sans-serif}
+#previousSnapshot{max-width:360px}
+#saveWarning button{flex:none}
+#appShell[inert]{cursor:progress}
+@media(max-width:1120px){.listen-layout{grid-template-columns:minmax(230px, .8fr) minmax(255px, 1fr)}.reading-head,.reading-tools{flex-wrap:wrap}.reading-card,.player-card{min-width:0}.player-settings select{min-width:0}.setting-line label{min-width:60px}.player-card{padding:12px}.transport{margin-inline:0}.round-control{min-width:24px;padding-inline:4px}.reading-paragraph{padding-right:0}.reading-paragraph .paragraph-edit{background:var(--panel)}}

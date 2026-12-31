@@ -8,6 +8,22 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <section id="rescue" hidden class="panel-card" aria-labelledby="rescueTitle">
+    <div class="eyebrow">TRUYỆN AUDIO · KHÔI PHỤC</div>
+    <h2 id="rescueTitle">Không mở được thư viện</h2>
+    <p id="rescueError" role="alert"></p>
+    <p>Ứng dụng đã dừng ghi dữ liệu. Có thể mở thư mục và sao chép các tệp gốc trước khi thử lại.</p>
+    <div class="key-actions">
+      <button type="button" id="rescueZip" class="primary-btn">Khôi phục từ ZIP</button>
+      <button type="button" id="rescueFolder" class="outline-btn">Mở thư mục dữ liệu</button>
+      <button type="button" id="rescueRetry" class="outline-btn">Đọc lại thư viện</button>
+    </div>
+    <div id="rescueSnapshots"></div>
+  </section>
+  <aside id="saveWarning" role="alert" hidden><span id="saveWarningText"></span>
+    <button class="outline-btn" id="retrySave" type="button">Thử lưu lại</button>
+  </aside>
+
   <div class="app-shell" id="appShell">
     <aside class="sidebar">
       <div class="brand">
@@ -24,7 +40,7 @@
       <div class="sidebar-bottom">
         <div class="offline-pill"><span class="pulse"></span> Có chế độ ngoại tuyến</div>
         <p>Truyện và tiến độ được lưu trên máy tính này.</p>
-        <div class="version">TRUYỆN AUDIO · DESKTOP 1.5.4</div>
+        <div class="version">TRUYỆN AUDIO · DESKTOP <span data-version></span></div>
       </div>
     </aside>
 
@@ -96,6 +112,11 @@
           <div class="source-pane active" id="source-file">
             <div class="file-drop" id="fileDrop"><div class="file-icon">TXT</div><strong id="fileName">Chưa chọn tệp truyện</strong><span>Hỗ trợ .txt, .md, .text · Tối đa 20 MB</span><button class="outline-btn" id="chooseFile" type="button">Chọn tệp từ máy tính</button></div>
             <div class="import-options" id="fileImportOptions" hidden>
+              <div class="import-option-row"><label for="fileEncoding">Bảng mã tệp</label>
+                <select id="fileEncoding"><option value="auto">Tự nhận diện</option><option value="utf-8">UTF-8</option>
+                <option value="utf-16le">UTF-16 LE</option><option value="utf-16be">UTF-16 BE</option><option value="windows-1258">Windows-1258</option></select>
+              </div>
+              <details id="textPreview"><summary id="textPreviewLabel">Xem trước chữ trong tệp</summary><pre id="textSample"></pre></details>
               <div class="import-option-row"><label for="fileImportMode">Cách nhập file này</label><select id="fileImportMode"><option value="new">Tạo truyện mới</option><option value="append">Bổ sung chương vào truyện có sẵn</option></select></div>
               <div class="import-option-row" id="appendTargetWrap" hidden><label for="appendTargetStory">Chọn truyện cần bổ sung</label><select id="appendTargetStory"></select></div>
               <div class="import-option-row" id="duplicateModeWrap" hidden><label for="duplicateChapterMode">Khi trùng tên chương nhưng nội dung khác</label><select id="duplicateChapterMode"><option value="skip">Giữ chương cũ, bỏ qua chương trong file</option><option value="replace">Thay chương cũ bằng nội dung trong file</option></select></div>
@@ -179,8 +200,17 @@
           <div class="settings-block"><h3>Đọc truyện</h3><div class="setting-line"><label for="autoNextChapter">Tự động chuyển chương (nghỉ 2 giây)</label><input id="autoNextChapter" type="checkbox" checked /></div><p class="hint">Khi đọc hết một chương, ứng dụng chờ 2 giây rồi tự phát chương tiếp theo.</p></div>
           <div class="settings-block"><h3>Giao diện</h3><div class="setting-line"><label for="themeSelect">Màu giao diện</label><select id="themeSelect"><option value="dark">Tối</option><option value="light">Sáng</option></select></div></div>
           <div class="settings-block"><h3>Từ điển thay thế</h3><p class="muted">Các quy tắc này tự áp dụng cho nội dung truyện mới được thêm vào sau này. Có thể xóa quy tắc bất cứ lúc nào.</p><div class="rule-form"><input id="replacementFrom" type="text" placeholder="Từ/cụm từ cần thay" maxlength="120"/><input id="replacementTo" type="text" placeholder="Thay bằng" maxlength="120"/><button class="outline-btn" id="addReplacementRule" type="button">＋ Thêm quy tắc</button></div><div id="replacementRuleList" class="replacement-rule-list"></div><div class="rule-apply-row"><button class="outline-btn" id="applyRulesCurrentStory" type="button">Áp dụng tất cả quy tắc cho truyện đang mở</button><span class="hint" id="replacementPreview">Mở một truyện để xem trước.</span></div></div>
-          <div class="settings-block"><h3>Xuất dữ liệu</h3><p class="muted">Có thể xuất ZIP để khôi phục trên Android hoặc xuất TXT để đọc và lưu trữ. Nội dung TXT sử dụng bản truyện hiện tại đã chỉnh sửa; audio không được xuất.</p><div class="export-format-options"><label class="export-option"><input id="exportZipOption" type="checkbox" checked><span><strong>ZIP</strong><small>Sao lưu thư viện và cài đặt để Android khôi phục.</small></span></label><label class="export-option"><input id="exportTxtOption" type="checkbox" checked><span><strong>TXT</strong><small>Xuất nội dung truyện đã chỉnh sửa, mã hóa UTF-8.</small></span></label></div><div class="setting-line"><label for="txtExportMode">Cách xuất TXT</label><select id="txtExportMode"><option value="individual">Mỗi truyện một file TXT</option><option value="combined">Gộp tất cả truyện vào một file TXT</option></select></div><div class="key-actions"><button class="outline-btn" id="exportSelected" type="button">Xuất định dạng đã chọn</button><button class="outline-btn" id="restoreBackup" type="button">Khôi phục từ ZIP (PC)</button><button class="outline-btn danger-outline" id="clearLibrary" type="button">Xóa toàn bộ thư viện trên máy này</button></div><p class="hint" id="backupStatus"></p></div>
-          <div class="settings-block"><h3>Thông tin</h3><p class="muted">Truyện Audio Desktop 1.5.4 · Chế độ Windows có thể hoạt động ngoại tuyến. Tính năng nhập website cần Internet.</p></div>
+          <div class="settings-block"><h3>Xuất dữ liệu</h3><p class="muted">ZIP giữ thư viện, lịch sử và cài đặt trên PC. TXT chứa văn bản đã sửa. Các bản sao không bao gồm âm thanh.</p><div class="export-format-options"><label class="export-option"><input id="exportZipOption" type="checkbox" checked><span><strong>ZIP</strong><small>Sao lưu thư viện và cài đặt trên PC.</small></span></label><label class="export-option"><input id="exportTxtOption" type="checkbox" checked><span><strong>TXT</strong><small>Xuất nội dung truyện đã chỉnh sửa, mã hóa UTF-8.</small></span></label></div><div class="setting-line"><label for="txtExportMode">Cách xuất TXT</label><select id="txtExportMode"><option value="individual">Mỗi truyện một file TXT</option><option value="combined">Gộp tất cả truyện vào một file TXT</option></select></div><div class="key-actions"><button class="outline-btn" id="exportSelected" type="button">Xuất định dạng đã chọn</button><button class="outline-btn" id="restoreBackup" type="button">Khôi phục từ ZIP (PC)</button><button class="outline-btn danger-outline" id="clearLibrary" type="button">Xóa toàn bộ thư viện trên máy này</button></div><p class="hint" id="backupStatus"></p></div>
+          <div class="settings-block"><h3>Quay lại thư viện trước khi khôi phục</h3>
+            <p class="muted">Mỗi lần khôi phục sẽ giữ riêng bản cũ trên máy. Bạn có thể chọn lại bản đó kể cả sau nhiều lần lưu.</p>
+            <div class="setting-line"><label for="previousSnapshot">Bản đã giữ</label><select id="previousSnapshot"></select></div>
+            <div class="key-actions">
+              <button class="outline-btn" id="restoreSnapshot" type="button">Xem và khôi phục</button>
+              <button class="outline-btn" id="dataFolder" type="button">Mở thư mục dữ liệu</button>
+              <button class="outline-btn" id="clearHistory" type="button">Dọn lịch sử sửa của truyện đang mở</button>
+            </div>
+          </div>
+          <div class="settings-block"><h3>Thông tin</h3><p class="muted">Truyện Audio Desktop <span data-version></span> · Chế độ Windows có thể hoạt động ngoại tuyến. Tính năng nhập website cần Internet.</p></div>
         </div>
       </section>
 
@@ -195,6 +225,7 @@
       <div class="editor-heading"><div><div class="eyebrow">CHỈNH SỬA NỘI DUNG</div><h2 id="editorTitle">Sửa truyện</h2><p class="hint" id="editorDescription"></p></div><button class="icon-btn" id="closeEditor" type="button" aria-label="Đóng">✕</button></div>
       <section id="textEditorPane" class="editor-pane"><label for="editorText">Nội dung</label><textarea id="editorText" rows="16" spellcheck="false"></textarea></section>
       <section id="replaceEditorPane" class="editor-pane" hidden><label for="editorScope">Phạm vi áp dụng</label><select id="editorScope"><option value="story">Toàn bộ truyện</option><option value="chapter">Chương đang chọn</option></select><label for="replaceFind">Tìm từ/cụm từ</label><input id="replaceFind" type="text" maxlength="500" placeholder="Nhập nội dung cần tìm"/><label for="replaceWith">Thay bằng</label><input id="replaceWith" type="text" maxlength="500" placeholder="Nhập nội dung mới"/><p class="replace-preview" id="replacePreview">Nhập nội dung cần tìm để xem trước số vị trí.</p></section>
+      <div id="editorError" role="alert"></div>
       <div class="editor-actions"><button class="ghost-btn" id="cancelEditor" type="button">Hủy</button><button class="primary-btn" id="saveEditorText" type="button">Lưu chỉnh sửa</button><button class="primary-btn" id="applyReplacement" type="button" hidden>Áp dụng thay thế</button></div>
     </div>
   </dialog>

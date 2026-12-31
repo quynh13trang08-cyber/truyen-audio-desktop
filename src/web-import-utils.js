@@ -306,7 +306,14 @@ function extractWebsiteChapter(html, pageUrl, options = {}) {
   }
   const mode = options.mode || 'auto';
   if (!['auto','strict','selector'].includes(mode)) throw new Error('Chế độ nhập website không hợp lệ.');
-  const finish = result => profile.id === 'dth' ? cleanDthResult(result,$) : result;
+  const finish = result => {
+    const out=profile.id==='dth'?cleanDthResult(result,$):result;
+    const paragraphs=out.content.split('\n\n');
+    const title=out.title.trim().normalize('NFC');
+    if(/^(chương|hồi|tập|quyển|phần)\s+\d/iu.test(title) && paragraphs[0].trim().normalize('NFC')===title &&
+       paragraphs.slice(1).join('\n\n').length>=80)out.content=paragraphs.slice(1).join('\n\n');
+    return out;
+  };
   if (mode === 'strict') return finish({ ...extractStrict(html,pageUrl), method: 'strict', methodLabel: 'Hai cụm điều hướng' });
   if (mode === 'auto' && profile.id === 'dth') {
     try { return finish({ ...extractStrict(html,pageUrl), method: 'strict', methodLabel: 'Dịch Tiếng Hoa · hai cụm điều hướng' }); }
@@ -327,7 +334,8 @@ function extractWebsiteChapter(html, pageUrl, options = {}) {
     return finish({ title, content: result.content, method: 'selector', methodLabel: 'CSS selector: ' + selector });
   }
   const candidates = new Map();
-  for (const selector of SELECTORS) {
+  const selectors=profile.id==='stv'?['#content-container',...SELECTORS]:SELECTORS;
+  for (const selector of selectors) {
     const matches = $(selector).toArray();
     if (matches.length > 12) continue;
     for (const node of matches) {
